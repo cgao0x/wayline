@@ -1,0 +1,19 @@
+[package]
+name = "ot-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OS Keyring credential vault and Argon2id + XChaCha20-Poly1305 E2EE multi-device sync for OpenTruth"
+
+[dependencies]
+ot-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+keyring = { workspace = true }
+argon2 = { workspace = true }
+chacha20poly1305 = { workspace = true }
+zeroize = { workspace = true }
+base64 = { workspace = true }
+rand = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }

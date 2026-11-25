@@ -1,0 +1,205 @@
+import React, { useEffect } from 'react';
+import { Maximize2, Minimize2, Moon, Sun } from 'lucide-react';
+import { bridge, isTauriRuntime } from '@/api/bridge';
+import { useAppStore } from '@/store/useAppStore';
+import { BrandMark } from '@/components/Icons';
+import { LayoutShell } from '@/components/LayoutShell';
+import { CommandPalette } from '@/components/CommandPalette';
+import { Modals } from '@/components/Modals';
+import { ToastHost } from '@/components/ToastHost';
+import { RoutesView } from '@/views/RoutesView';
+import { ServersView } from '@/views/ServersView';
+import { TrafficView } from '@/views/TrafficView';
+import { SettingsView } from '@/views/SettingsView';
+import type { OsPlatform } from '@/types/ipc';
+
+const OS_OPTIONS: Array<{ id: OsPlatform; label: string }> = [
+  { id: 'macos', label: 'macOS' },
+  { id: 'windows', label: 'Windows' },
+  { id: 'linux', label: 'Linux' },
+];
+
+export const App: React.FC = () => {
+  const os = useAppStore((s) => s.os);
+  const theme = useAppStore((s) => s.theme);
+  const stageExpanded = useAppStore((s) => s.stageExpanded);
+  const activeView = useAppStore((s) => s.activeView);
+  const trafficPaused = useAppStore((s) => s.trafficPaused);
+  const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
+  const activeModal = useAppStore((s) => s.activeModal);
+
+  const bootstrap = useAppStore((s) => s.bootstrap);
+  const startTrafficSubscription = useAppStore(
+    (s) => s.startTrafficSubscription
+  );
+  const setOs = useAppStore((s) => s.setOs);
+  const toggleTheme = useAppStore((s) => s.toggleTheme);
+  const toggleStageExpanded = useAppStore((s) => s.toggleStageExpanded);
+  const toggleAiOpen = useAppStore((s) => s.toggleAiOpen);
+  const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
+
+  const isTauri = isTauriRuntime();
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-os', os);
+  }, [os]);
+
+  useEffect(() => {
+    let active = true;
+    let unsub: (() => void) | undefined;
+
+    void startTrafficSubscription().then((fn) => {
+      if (active) {
+        unsub = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
+  }, [startTrafficSubscription]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      const visible = document.visibilityState === 'visible';
+      void bridge
+        .traffic_set_ui_visibility(visible, trafficPaused)
+        .catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [trafficPaused]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen(!commandPaletteOpen);
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        toggleAiOpen();
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? '';
+      const isEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable) ||
+        Boolean(target?.classList?.contains('xterm-helper-textarea'));
+
+      if (
+        !isEditable &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'f' &&
+        !commandPaletteOpen &&
+        activeModal === null
+      ) {
+        e.preventDefault();
+        toggleStageExpanded();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    commandPaletteOpen,
+    activeModal,
+    setCommandPaletteOpen,
+    toggleAiOpen,
+    toggleStageExpanded,
+  ]);
+
+  const shellClass = [
+    'stage-shell',
+    stageExpanded ? 'expanded' : '',
+    isTauri ? 'tauri-native' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div className={shellClass}>
+      {!isTauri && (
+        <div className="preview-bar">
+          <div className="preview-brand">
+            <BrandMark size={17} />
+            <span className="preview-brand-name">OpenTruth Client</span>
+            <span className="preview-brand-sub">Tauri v2 · React 19</span>
+          </div>
+
+          <div className="os-switch" role="group" aria-label="系统预览切换">
+            {OS_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`os-btn${os === opt.id ? ' active' : ''}`}
+                onClick={() => setOs(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="preview-actions">
+            <span className="runtime-pill">
+              <span className="status-dot dot-ok" />
+              <span>Browser Preview</span>
+            </span>
+            <button
+              type="button"
+              className={`theme-btn${stageExpanded ? ' active' : ''}`}
+              onClick={toggleStageExpanded}
+            >
+              {stageExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              <span>{stageExpanded ? '还原视口' : '展开视口'}</span>
+            </button>
+            <button
+              type="button"
+              className="theme-btn"
+              onClick={toggleTheme}
+            >
+              {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+              <span>{theme === 'dark' ? '浅色模式' : '深色模式'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="stage-canvas">
+        <LayoutShell>
+          {activeView === 'routes' && <RoutesView />}
+          {activeView === 'servers' && <ServersView />}
+          {activeView === 'traffic' && <TrafficView />}
+          {activeView === 'settings' && <SettingsView />}
+        </LayoutShell>
+      </div>
+
+      <CommandPalette />
+      <Modals />
+      <ToastHost />
+    </div>
+  );
+};
+
+export default App;

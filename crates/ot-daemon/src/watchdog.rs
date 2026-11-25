@@ -1,0 +1,480 @@
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tokio::process::{Child, Command as TokioCommand};
+use tokio::sync::{broadcast, Mutex};
+
+use ot_ipc_proto::{
+    CoreExitedEvent, CoreReloadParams, CoreReloadResult, CoreStartParams, CoreStartResult,
+    CoreStatusResult, CoreStopParams, CoreStopResult, DaemonCommand, HeartbeatParams,
+    HeartbeatResult, RestoreNetworkResult, RpcErrorObject, RpcNotification, RpcRequest,
+    RpcResponse, EVENT_CORE_EXITED, RPC_ERR_INTERNAL,
+};
+
+use crate::snapshot::{apply_system_proxy, capture_snapshot, restore_from_snapshot};
+
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(8);
+const CRASH_WINDOW: Duration = Duration::from_secs(60);
+const MAX_CRASHES_IN_WINDOW: usize = 3;
+
+/// Explicit Watchdog state machine matching Section 3.4 of the design spec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DaemonState {
+    Idle,
+    SnapshotAndStart,
+    Running,
+    CoreCrashRecovery,
+    HeartbeatLost,
+    GracefulStopping,
+    EmergencyRollback,
+}
+
+struct WatchdogInner {
+    state: DaemonState,
+    started_at: Instant,
+    core_child: Option<Child>,
+    core_pid: Option<u32>,
+    core_started_at: Option<i64>,
+    last_start_params: Option<CoreStartParams>,
+    last_heartbeat_at: Option<Instant>,
+    ui_pid: Option<u32>,
+    keepalive_on_exit: bool,
+    crash_timestamps: VecDeque<Instant>,
+    runtime_config_path: PathBuf,
+    snapshot_path: PathBuf,
+    mihomo_bin: PathBuf,
+}
+
+/// Thread-safe Watchdog controller managing the `mihomo` sidecar lifecycle,
+/// crash recovery, heartbeat Mode A/B monitoring, and atomic network rollback.
+#[derive(Clone)]
+pub struct WatchdogController {
+    inner: Arc<Mutex<WatchdogInner>>,
+    notify_tx: broadcast::Sender<RpcNotification>,
+}
+
+impl WatchdogController {
+    pub fn new(mihomo_bin: PathBuf, runtime_config_path: PathBuf, snapshot_path: PathBuf) -> Self {
+        let (notify_tx, _) = broadcast::channel(64);
+        Self {
+            inner: Arc::new(Mutex::new(WatchdogInner {
+                state: DaemonState::Idle,
+                started_at: Instant::now(),
+                core_child: None,
+                core_pid: None,
+                core_started_at: None,
+                last_start_params: None,
+                last_heartbeat_at: None,
+                ui_pid: None,
+                keepalive_on_exit: false,
+                crash_timestamps: VecDeque::new(),
+                runtime_config_path,
+                snapshot_path,
+                mihomo_bin,
+            })),
+            notify_tx,
+        }
+    }
+
+    pub fn subscribe_notifications(&self) -> broadcast::Receiver<RpcNotification> {
+        self.notify_tx.subscribe()
+    }
+
+    /// Boot-Time Stale Check: if `net_snapshot.json` survived a power loss or
+    /// SIGKILL, restore system network settings unconditionally before entering `Idle`.
+    pub async fn boot_time_stale_check(&self) {
+        let snap_path = {
+            let guard = self.inner.lock().await;
+            guard.snapshot_path.clone()
+        };
+        if snap_path.exists() {
+            tracing::warn!(
+                "found stale network snapshot at {}, executing boot-time restore",
+                snap_path.display()
+            );
+            if let Err(err) = restore_from_snapshot(&snap_path) {
+                tracing::error!("boot-time snapshot restore failed: {err}");
+            }
+        }
+    }
+
+    pub async fn current_state(&self) -> DaemonState {
+        self.inner.lock().await.state
+    }
+
+    /// Dispatch one narrowed `DaemonCommand` and produce a JSON-RPC 2.0 response.
+    pub async fn handle_request(&self, req: RpcRequest<serde_json::Value>) -> RpcResponse {
+        let cmd = match ot_ipc_proto::parse_daemon_command(&req) {
+            Ok(c) => c,
+            Err(err) => {
+                return RpcResponse {
+                    jsonrpc: ot_ipc_proto::JSONRPC_VERSION.to_string(),
+                    id: req.id,
+                    result: None,
+                    error: Some(err),
+                };
+            }
+        };
+
+        let res: Result<serde_json::Value, RpcErrorObject> = match cmd {
+            DaemonCommand::Heartbeat(p) => self
+                .on_heartbeat(p)
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            DaemonCommand::CoreStart(p) => self
+                .on_core_start(p)
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            DaemonCommand::CoreReload(p) => self
+                .on_core_reload(p)
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            DaemonCommand::CoreStop(p) => self
+                .on_core_stop(p)
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            DaemonCommand::CoreStatus(_) => self
+                .on_core_status()
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+            DaemonCommand::RestoreNetwork(_) => self
+                .on_restore_network()
+                .await
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+        };
+
+        match res {
+            Ok(val) => RpcResponse::ok(req.id, val),
+            Err(err) => RpcResponse {
+                jsonrpc: ot_ipc_proto::JSONRPC_VERSION.to_string(),
+                id: req.id,
+                result: None,
+                error: Some(err),
+            },
+        }
+    }
+
+    async fn on_heartbeat(&self, p: HeartbeatParams) -> Result<HeartbeatResult, RpcErrorObject> {
+        let mut guard = self.inner.lock().await;
+        guard.ui_pid = Some(p.ui_pid);
+        guard.keepalive_on_exit = p.keepalive_on_exit;
+        guard.last_heartbeat_at = Some(Instant::now());
+
+        Ok(HeartbeatResult {
+            daemon_version: env!("CARGO_PKG_VERSION").to_string(),
+            uptime_secs: guard.started_at.elapsed().as_secs(),
+        })
+    }
+
+    async fn on_core_start(&self, p: CoreStartParams) -> Result<CoreStartResult, RpcErrorObject> {
+        let mut guard = self.inner.lock().await;
+        if guard.core_child.is_some() {
+            Self::stop_child_locked(&mut guard).await;
+        }
+
+        guard.state = DaemonState::SnapshotAndStart;
+        if let Err(err) = capture_snapshot(&guard.snapshot_path) {
+            tracing::warn!("snapshot capture warning: {err}");
+        }
+
+        if let Some(parent) = guard.runtime_config_path.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        if let Err(err) = tokio::fs::write(&guard.runtime_config_path, p.runtime_yaml.as_bytes()).await
+        {
+            guard.state = DaemonState::EmergencyRollback;
+            let _ = restore_from_snapshot(&guard.snapshot_path);
+            guard.state = DaemonState::Idle;
+            return Err(internal_err(format!(
+                "failed to write mihomo runtime config: {err}"
+            )));
+        }
+
+        match spawn_mihomo_process(&guard.mihomo_bin, &guard.runtime_config_path) {
+            Ok(child) => {
+                let pid = child.id().unwrap_or(0);
+                let now = unix_now_secs();
+                if p.set_system_proxy {
+                    apply_system_proxy(p.system_proxy_port);
+                }
+                guard.core_child = Some(child);
+                guard.core_pid = Some(pid);
+                guard.core_started_at = Some(now);
+                guard.last_start_params = Some(p.clone());
+                guard.last_heartbeat_at = Some(Instant::now());
+                guard.state = DaemonState::Running;
+                Ok(CoreStartResult {
+                    core_pid: pid,
+                    tun_iface: if p.enable_tun {
+                        Some(default_tun_name())
+                    } else {
+                        None
+                    },
+                    started_at: now,
+                })
+            }
+            Err(err) => {
+                guard.state = DaemonState::EmergencyRollback;
+                let _ = restore_from_snapshot(&guard.snapshot_path);
+                guard.state = DaemonState::Idle;
+                Err(internal_err(format!("failed to start mihomo core: {err}")))
+            }
+        }
+    }
+
+    async fn on_core_reload(&self, p: CoreReloadParams) -> Result<CoreReloadResult, RpcErrorObject> {
+        let mut guard = self.inner.lock().await;
+        tokio::fs::write(&guard.runtime_config_path, p.runtime_yaml.as_bytes())
+            .await
+            .map_err(|e| internal_err(format!("failed to write reloaded yaml: {e}")))?;
+        if let Some(prev) = &mut guard.last_start_params {
+            prev.runtime_yaml = p.runtime_yaml;
+        }
+        Ok(CoreReloadResult {
+            reloaded: true,
+            core_pid: guard.core_pid.unwrap_or(0),
+        })
+    }
+
+    async fn on_core_stop(&self, p: CoreStopParams) -> Result<CoreStopResult, RpcErrorObject> {
+        let mut guard = self.inner.lock().await;
+        guard.state = DaemonState::GracefulStopping;
+        Self::stop_child_locked(&mut guard).await;
+
+        let network_restored = if p.restore_network {
+            restore_from_snapshot(&guard.snapshot_path).unwrap_or(false)
+        } else {
+            false
+        };
+        guard.state = DaemonState::Idle;
+        Ok(CoreStopResult {
+            stopped: true,
+            network_restored,
+        })
+    }
+
+    async fn on_core_status(&self) -> Result<CoreStatusResult, RpcErrorObject> {
+        let guard = self.inner.lock().await;
+        let running = guard.state == DaemonState::Running && guard.core_child.is_some();
+        Ok(CoreStatusResult {
+            running,
+            core_pid: guard.core_pid,
+            tun_iface: guard
+                .last_start_params
+                .as_ref()
+                .filter(|p| p.enable_tun)
+                .map(|_| default_tun_name()),
+            started_at: guard.core_started_at,
+            uptime_secs: guard.started_at.elapsed().as_secs(),
+            keepalive_on_exit: guard.keepalive_on_exit,
+        })
+    }
+
+    async fn on_restore_network(&self) -> Result<RestoreNetworkResult, RpcErrorObject> {
+        let mut guard = self.inner.lock().await;
+        guard.state = DaemonState::EmergencyRollback;
+        Self::stop_child_locked(&mut guard).await;
+        let found = restore_from_snapshot(&guard.snapshot_path)
+            .map_err(|e| internal_err(format!("network restore failed: {e}")))?;
+        guard.state = DaemonState::Idle;
+        Ok(RestoreNetworkResult {
+            restored: true,
+            snapshot_found: found,
+        })
+    }
+
+    /// Perform full emergency rollback (e.g. on SIGTERM or Mode A heartbeat loss).
+    pub async fn emergency_rollback(&self, reason: &str) {
+        let mut guard = self.inner.lock().await;
+        if guard.state == DaemonState::Idle && !guard.snapshot_path.exists() {
+            return;
+        }
+        tracing::warn!("Watchdog entering EmergencyRollback: {reason}");
+        guard.state = DaemonState::EmergencyRollback;
+        Self::stop_child_locked(&mut guard).await;
+        if let Err(err) = restore_from_snapshot(&guard.snapshot_path) {
+            tracing::error!("emergency snapshot restore failed: {err}");
+        }
+        guard.state = DaemonState::Idle;
+    }
+
+    /// Background 1s supervisor tick handling:
+    /// 1. Unexpected `mihomo` exit (`CoreCrashRecovery` max 3 crashes in 60s -> `EmergencyRollback`)
+    /// 2. UI heartbeat loss > 8s (`Mode A` -> `HeartbeatLost` -> `EmergencyRollback`; `Mode B` -> keepalive)
+    pub async fn run_supervisor_tick(&self) {
+        let mut should_rollback_reason: Option<String> = None;
+
+        {
+            let mut guard = self.inner.lock().await;
+            if guard.state != DaemonState::Running {
+                return;
+            }
+
+            // 1. Check child liveness
+            let exited_code: Option<Option<i32>> = match &mut guard.core_child {
+                Some(child) => match child.try_wait() {
+                    Ok(Some(status)) => Some(status.code()),
+                    Ok(None) => None,
+                    Err(e) => {
+                        tracing::error!("child try_wait failed: {e}");
+                        Some(None)
+                    }
+                },
+                None => None,
+            };
+
+            if let Some(exit_code) = exited_code {
+                guard.core_child = None;
+                guard.core_pid = None;
+                guard.state = DaemonState::CoreCrashRecovery;
+
+                let now = Instant::now();
+                guard.crash_timestamps.push_back(now);
+                while let Some(&front) = guard.crash_timestamps.front() {
+                    if now.duration_since(front) > CRASH_WINDOW {
+                        guard.crash_timestamps.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+
+                let attempt = guard.crash_timestamps.len() as u32;
+                if guard.crash_timestamps.len() >= MAX_CRASHES_IN_WINDOW {
+                    let _ = self.notify_tx.send(RpcNotification::new(
+                        EVENT_CORE_EXITED,
+                        serde_json::to_value(CoreExitedEvent {
+                            exit_code,
+                            restarting: false,
+                            attempt,
+                        })
+                        .unwrap_or_default(),
+                    ));
+                    should_rollback_reason = Some(format!(
+                        "mihomo crashed {attempt} times within {}s",
+                        CRASH_WINDOW.as_secs()
+                    ));
+                } else {
+                    let _ = self.notify_tx.send(RpcNotification::new(
+                        EVENT_CORE_EXITED,
+                        serde_json::to_value(CoreExitedEvent {
+                            exit_code,
+                            restarting: true,
+                            attempt,
+                        })
+                        .unwrap_or_default(),
+                    ));
+                    match spawn_mihomo_process(&guard.mihomo_bin, &guard.runtime_config_path) {
+                        Ok(child) => {
+                            guard.core_pid = child.id();
+                            guard.core_child = Some(child);
+                            guard.state = DaemonState::Running;
+                            tracing::warn!("restarted mihomo core (attempt {attempt})");
+                        }
+                        Err(err) => {
+                            should_rollback_reason =
+                                Some(format!("core restart failed on attempt {attempt}: {err}"));
+                        }
+                    }
+                }
+            }
+
+            // 2. Check UI heartbeat (Mode A vs Mode B)
+            if should_rollback_reason.is_none() && !guard.keepalive_on_exit {
+                if let Some(last_hb) = guard.last_heartbeat_at {
+                    if last_hb.elapsed() > HEARTBEAT_TIMEOUT {
+                        let pid_alive = guard.ui_pid.is_some_and(is_pid_alive);
+                        if !pid_alive {
+                            guard.state = DaemonState::HeartbeatLost;
+                            should_rollback_reason =
+                                Some("UI heartbeat lost > 8s and UI process is dead (Mode A)".to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(reason) = should_rollback_reason {
+            self.emergency_rollback(&reason).await;
+        }
+    }
+
+    async fn stop_child_locked(guard: &mut WatchdogInner) {
+        if let Some(mut child) = guard.core_child.take() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+        guard.core_pid = None;
+        guard.core_started_at = None;
+    }
+}
+
+fn spawn_mihomo_process(bin: &Path, cfg_path: &Path) -> std::io::Result<Child> {
+    let mut cmd = TokioCommand::new(bin);
+    cmd.arg("-f")
+        .arg(cfg_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd.spawn()
+}
+
+fn default_tun_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "utun4".to_string()
+    }
+    #[cfg(windows)]
+    {
+        "OpenTruth-TUN".to_string()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "ot-tun0".to_string()
+    }
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(windows)]
+    {
+        let filter = format!("PID eq {pid}");
+        Command::new("tasklist")
+            .args(["/FI", &filter, "/NH"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+    }
+}
+
+fn internal_err(msg: String) -> RpcErrorObject {
+    RpcErrorObject {
+        code: RPC_ERR_INTERNAL,
+        message: msg,
+        data: None,
+    }
+}

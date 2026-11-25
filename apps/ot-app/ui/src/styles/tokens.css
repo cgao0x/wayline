@@ -1,0 +1,78 @@
+/* ==========================================================================
+   OpenTruth Client — Design Tokens (Linear / Vercel / Raycast Aesthetic)
+   ========================================================================== */
+
+:root {
+  --stage-bg: #EAEDF2;
+  --sidebar-bg: #F6F7FA;
+  --surface-bg: #FFFFFF;
+  --surface-elevated: #FAFBFD;
+  --surface-hover: #F1F4F9;
+  --surface-active: #EDF3FF;
+  --border: #E4E7EE;
+  --border-strong: #CFD6E3;
+  --ink-primary: #0F141E;
+  --ink-secondary: #475164;
+  --ink-muted: #687385;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-soft: rgba(37, 99, 235, 0.09);
+  --ok: #15803D;
+  --ok-soft: rgba(21, 128, 61, 0.10);
+  --warn: #B45309;
+  --warn-soft: rgba(180, 83, 9, 0.10);
+  --err: #DC2626;
+  --err-soft: rgba(220, 38, 38, 0.10);
+  --code-bg: #10141D;
+  --code-ink: #E5E9F0;
+  --code-muted: #8B95A7;
+  --shadow-win: 0 22px 54px -16px rgba(15, 20, 30, 0.16), 0 0 0 1px var(--border-strong);
+  --shadow-elevated: 0 10px 28px -8px rgba(15, 20, 30, 0.12), 0 0 0 1px var(--border);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23687385' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius-win: 12px;
+  --xterm-bg: #0D1117;
+  --xterm-fg: #E5E9F0;
+  --xterm-cursor: #5286FF;
+}
+
+[data-theme="dark"] {
+  --stage-bg: #0B0D11;
+  --sidebar-bg: #11141B;
+  --surface-bg: #151922;
+  --surface-elevated: #1A1F2A;
+  --surface-hover: #1D2330;
+  --surface-active: #1A2640;
+  --border: #232936;
+  --border-strong: #323A4A;
+  --ink-primary: #F2F4F8;
+  --ink-secondary: #A3ACBC;
+  --ink-muted: #7C8699;
+  --accent: #5286FF;
+  --accent-hover: #3B71F5;
+  --accent-soft: rgba(82, 134, 255, 0.14);
+  --ok: #22C55E;
+  --ok-soft: rgba(34, 197, 94, 0.14);
+  --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --err: #F87171;
+  --err-soft: rgba(248, 113, 113, 0.14);
+  --code-bg: #0A0D13;
+  --code-ink: #E5E9F0;
+  --code-muted: #7C8699;
+  --shadow-win: 0 26px 70px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-elevated: 0 16px 36px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238B95A7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --xterm-bg: #090C12;
+  --xterm-fg: #E5E9F0;
+  --xterm-cursor: #5286FF;
+}
+
+[data-os="windows"] {
+  --radius-win: 8px;
+}
+
+[data-os="linux"] {
+  --radius-win: 10px;
+}

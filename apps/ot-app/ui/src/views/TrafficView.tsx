@@ -1,0 +1,497 @@
+import React, { useMemo } from 'react';
+import * as Select from '@radix-ui/react-select';
+import * as Switch from '@radix-ui/react-switch';
+import { Check, ChevronDown, Pause, Play, Search } from 'lucide-react';
+import { useAppStore } from '@/store/useAppStore';
+import type { DiagStepEvent, TrafficPolicy } from '@/types/ipc';
+
+function formatRate(bps: number): string {
+  if (bps <= 0) return '0 B/s';
+  if (bps < 1024) return `${bps} B/s`;
+  if (bps < 1_000_000) return `${(bps / 1024).toFixed(0)} KB/s`;
+  return `${(bps / 1_000_000).toFixed(2)} MB/s`;
+}
+
+function policyLabel(pol: TrafficPolicy): string {
+  switch (pol) {
+    case 'proxy':
+      return '代理';
+    case 'direct':
+      return '直连';
+    case 'reject':
+      return '拦截';
+  }
+}
+
+function renderSparklineSvg(
+  downArr: number[],
+  upArr: number[],
+  showDots: boolean
+) {
+  const down = downArr.length > 0 ? downArr : [0, 0];
+  const up = upArr.length > 0 ? upArr : [0, 0];
+  const w = 600;
+  const h = 64;
+  const padTop = 6;
+  const padBottom = 4;
+  const maxVal = Math.max(6, ...down, ...up) * 1.15;
+
+  const buildPoints = (arr: number[]) =>
+    arr.map((v, idx) => {
+      const x = arr.length === 1 ? w : (idx / (arr.length - 1)) * w;
+      const y =
+        h - padBottom - (Math.max(0, v) / maxVal) * (h - padTop - padBottom);
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))] as const;
+    });
+
+  const dPts = buildPoints(down);
+  const uPts = buildPoints(up);
+  const dLine = dPts
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`)
+    .join(' ');
+  const uLine = uPts
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`)
+    .join(' ');
+  const dArea = `${dLine} L${w},${h - padBottom} L0,${h - padBottom} Z`;
+  const lastD = dPts[dPts.length - 1];
+  const lastU = uPts[uPts.length - 1];
+
+  return (
+    <svg
+      className="sparkline-svg"
+      viewBox={`0 0 ${w} ${h}`}
+      preserveAspectRatio="none"
+      aria-label="实时下行与上行速率曲线"
+    >
+      <defs>
+        <linearGradient id="otDownFill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
+        </linearGradient>
+      </defs>
+      <line
+        x1="0"
+        y1="18"
+        x2={w}
+        y2="18"
+        stroke="var(--border)"
+        strokeDasharray="3 4"
+        strokeWidth="1"
+      />
+      <line
+        x1="0"
+        y1="40"
+        x2={w}
+        y2="40"
+        stroke="var(--border)"
+        strokeDasharray="3 4"
+        strokeWidth="1"
+      />
+      <path d={dArea} fill="url(#otDownFill)" />
+      <path
+        d={dLine}
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <path
+        d={uLine}
+        fill="none"
+        stroke="var(--ok)"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        strokeDasharray="4 2"
+      />
+      {showDots && lastD && lastU && (
+        <>
+          <circle cx={lastD[0]} cy={lastD[1]} r="3" fill="var(--accent)" />
+          <circle cx={lastU[0]} cy={lastU[1]} r="2.6" fill="var(--ok)" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+const DIAG_ITEMS: Array<{
+  step: Exclude<DiagStepEvent['step'], 'completed'>;
+  label: string;
+}> = [
+  { step: 'doh_check', label: 'DNS 解析校验' },
+  { step: 'tls13_alpn', label: 'TLS 1.3 握手' },
+  { step: 'exit_ip_purity', label: '出口 IP 纯净度' },
+  { step: 'web_rtc_leak', label: 'WebRTC 防泄漏' },
+];
+
+export const TrafficView: React.FC = () => {
+  const network = useAppStore((s) => s.network);
+  const trafficFrame = useAppStore((s) => s.trafficFrame);
+  const trafficHistory = useAppStore((s) => s.trafficHistory);
+  const trafficPaused = useAppStore((s) => s.trafficPaused);
+  const trafficTab = useAppStore((s) => s.trafficTab);
+  const connQuery = useAppStore((s) => s.connQuery);
+  const connPolicyFilter = useAppStore((s) => s.connPolicyFilter);
+  const rules = useAppStore((s) => s.rules);
+  const diagOpen = useAppStore((s) => s.diagOpen);
+  const diagState = useAppStore((s) => s.diagState);
+  const diagSteps = useAppStore((s) => s.diagSteps);
+
+  const toggleTrafficPaused = useAppStore((s) => s.toggleTrafficPaused);
+  const setTrafficTab = useAppStore((s) => s.setTrafficTab);
+  const setConnQuery = useAppStore((s) => s.setConnQuery);
+  const setConnPolicyFilter = useAppStore((s) => s.setConnPolicyFilter);
+  const overrideConnectionPolicy = useAppStore(
+    (s) => s.overrideConnectionPolicy
+  );
+  const toggleRule = useAppStore((s) => s.toggleRule);
+
+  const connected = network?.connected ?? false;
+  const tunEnabled = network?.tun_enabled ?? true;
+  const connections = trafficFrame?.connections ?? [];
+
+  const downMbps =
+    trafficFrame !== null
+      ? (trafficFrame.down_bps * 8) / 1_000_000
+      : trafficHistory.downMbps[trafficHistory.downMbps.length - 1] ?? 0;
+  const upMbps =
+    trafficFrame !== null
+      ? (trafficFrame.up_bps * 8) / 1_000_000
+      : trafficHistory.upMbps[trafficHistory.upMbps.length - 1] ?? 0;
+
+  const filteredConns = useMemo(() => {
+    const q = connQuery.trim().toLowerCase();
+    return connections.filter((c) => {
+      const matchPol =
+        connPolicyFilter === 'all' || c.policy === connPolicyFilter;
+      const matchQ =
+        !q ||
+        c.target_host.toLowerCase().includes(q) ||
+        c.process_name.toLowerCase().includes(q) ||
+        c.exit_node.toLowerCase().includes(q);
+      return matchPol && matchQ;
+    });
+  }, [connections, connQuery, connPolicyFilter]);
+
+  const policyPills: Array<{ id: 'all' | TrafficPolicy; label: string }> = [
+    { id: 'all', label: '全部' },
+    { id: 'proxy', label: '代理' },
+    { id: 'direct', label: '直连' },
+    { id: 'reject', label: '拦截' },
+  ];
+
+  return (
+    <>
+      <div className="telemetry-grid">
+        <div className="metric-cell">
+          <div className="metric-label">下行速率</div>
+          <div className="metric-value mono tabular">
+            {downMbps.toFixed(1)} Mbps
+          </div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">上行速率</div>
+          <div className="metric-value mono tabular">
+            {upMbps.toFixed(1)} Mbps
+          </div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">活跃连接</div>
+          <div className="metric-value mono tabular">
+            {trafficFrame?.active_conn_count ?? 0}
+          </div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">今日拦截</div>
+          <div className="metric-value mono tabular">
+            {trafficFrame?.blocked_today_count ?? 0}
+          </div>
+        </div>
+      </div>
+
+      <div className="telemetry-toolbar">
+        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+          接管引擎：{tunEnabled ? 'TUN 虚拟网卡' : '系统代理'}
+        </span>
+        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+          {connected ? '实时分流引擎运行中' : '已切换为本地直连待机'}
+        </span>
+      </div>
+
+      <div className="sparkline-card">
+        <div className="sparkline-head">
+          <div className="sparkline-legend">
+            <strong style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
+              实时吞吐趋势
+            </strong>
+            <span className="mono tabular">
+              ↓ {downMbps.toFixed(1)} Mbps · ↑ {upMbps.toFixed(1)} Mbps
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
+            onClick={() => void toggleTrafficPaused()}
+          >
+            {trafficPaused ? <Play size={12} /> : <Pause size={12} />}
+            <span>{trafficPaused ? '继续' : '暂停'}</span>
+          </button>
+        </div>
+        <div>
+          {renderSparklineSvg(
+            trafficHistory.downMbps,
+            trafficHistory.upMbps,
+            connected && !trafficPaused
+          )}
+        </div>
+      </div>
+
+      {diagOpen && (
+        <div className="diag-strip">
+          {DIAG_ITEMS.map((item, idx) => {
+            const matched = diagSteps.find(
+              (s): s is Exclude<DiagStepEvent, { step: 'completed' }> =>
+                s.step === item.step
+            );
+            const isRunning =
+              !matched &&
+              diagState === 'running' &&
+              diagSteps.length === idx;
+            const dotCls = matched
+              ? matched.ok
+                ? 'dot-ok'
+                : 'dot-warn'
+              : isRunning
+                ? 'dot-warn pulse'
+                : 'dot-muted';
+            const valueText = matched
+              ? matched.summary
+              : isRunning
+                ? '探测中...'
+                : '等待探测';
+            return (
+              <div key={item.step}>
+                <div className="diag-item-label">{item.label}</div>
+                <div className="diag-item-val">
+                  <span className={`status-dot ${dotCls}`} />
+                  <span className="tabular">{valueText}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="filter-bar">
+        <div className="tab-strip">
+          <button
+            type="button"
+            className={`tab-link${trafficTab === 'connections' ? ' active' : ''}`}
+            onClick={() => setTrafficTab('connections')}
+          >
+            实时连接 ({connections.length})
+          </button>
+          <button
+            type="button"
+            className={`tab-link${trafficTab === 'rules' ? ' active' : ''}`}
+            onClick={() => setTrafficTab('rules')}
+          >
+            分流规则 ({rules.length})
+          </button>
+        </div>
+        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+          支持实时覆写单应用出口策略
+        </span>
+      </div>
+
+      {trafficTab === 'connections' ? (
+        <>
+          <div className="traffic-filter-row">
+            <div className="traffic-search-wrap">
+              <Search size={12} className="svg-icon" />
+              <input
+                type="search"
+                className="traffic-search-input"
+                value={connQuery}
+                onChange={(e) => setConnQuery(e.target.value)}
+                placeholder="筛选域名、进程或出口..."
+              />
+            </div>
+            <div className="traffic-filter-pills">
+              <div className="seg-control">
+                {policyPills.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`seg-btn${connPolicyFilter === p.id ? ' active' : ''}`}
+                    onClick={() => setConnPolicyFilter(p.id)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: '32%' }}>目标域名与进程</th>
+                <th style={{ width: '20%' }}>当前出口</th>
+                <th style={{ width: '12%' }}>协议</th>
+                <th style={{ width: '14%' }}>实时速率</th>
+                <th style={{ width: '22%' }}>分流策略</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredConns.length > 0 ? (
+                filteredConns.map((c) => {
+                  const dotCls =
+                    c.policy === 'reject'
+                      ? 'dot-err'
+                      : c.policy === 'direct'
+                        ? 'dot-warn'
+                        : 'dot-ok';
+                  const badgeCls =
+                    c.policy === 'reject'
+                      ? 'pol-block'
+                      : c.policy === 'direct'
+                        ? 'pol-direct'
+                        : 'pol-proxy';
+
+                  return (
+                    <tr key={c.id} className="data-row">
+                      <td>
+                        <div className="row-main">
+                          <span className={`status-dot ${dotCls}`} />
+                          <span className="mono" style={{ fontSize: 12 }}>
+                            {c.target_host}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            paddingLeft: 15,
+                            fontSize: 11.5,
+                            color: 'var(--ink-muted)',
+                          }}
+                        >
+                          {c.process_name}
+                        </div>
+                      </td>
+                      <td>{c.exit_node}</td>
+                      <td className="mono" style={{ fontSize: 12 }}>
+                        {c.protocol}
+                      </td>
+                      <td className="mono tabular" style={{ fontSize: 12 }}>
+                        {formatRate(c.down_bps)}
+                      </td>
+                      <td>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'flex-end',
+                            gap: 6,
+                          }}
+                        >
+                          <span className={`policy-badge ${badgeCls}`}>
+                            {policyLabel(c.policy)}
+                          </span>
+                          <Select.Root
+                            value={c.policy}
+                            onValueChange={(val) =>
+                              void overrideConnectionPolicy(
+                                c.id,
+                                c.target_host,
+                                val as TrafficPolicy
+                              )
+                            }
+                          >
+                            <Select.Trigger
+                              className="radix-select-trigger"
+                              aria-label={`覆写 ${c.target_host} 策略`}
+                            >
+                              <Select.Value />
+                              <Select.Icon>
+                                <ChevronDown size={11} />
+                              </Select.Icon>
+                            </Select.Trigger>
+                            <Select.Portal>
+                              <Select.Content
+                                className="radix-select-content"
+                                position="popper"
+                                sideOffset={4}
+                              >
+                                <Select.Viewport className="radix-select-viewport">
+                                  {(['proxy', 'direct', 'reject'] as const).map(
+                                    (pol) => (
+                                      <Select.Item
+                                        key={pol}
+                                        value={pol}
+                                        className="radix-select-item"
+                                      >
+                                        <Select.ItemText>
+                                          {policyLabel(pol)}
+                                        </Select.ItemText>
+                                        <Select.ItemIndicator className="radix-select-item-indicator">
+                                          <Check size={12} />
+                                        </Select.ItemIndicator>
+                                      </Select.Item>
+                                    )
+                                  )}
+                                </Select.Viewport>
+                              </Select.Content>
+                            </Select.Portal>
+                          </Select.Root>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td
+                    colSpan={5}
+                    style={{
+                      textAlign: 'center',
+                      color: 'var(--ink-muted)',
+                      padding: '26px 12px',
+                    }}
+                  >
+                    没有匹配当前筛选条件的活跃连接
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </>
+      ) : (
+        <div className="rule-list">
+          {rules.map((r) => (
+            <div key={r.id} className="rule-row">
+              <div>
+                <div className="rule-name">{r.name}</div>
+                <div className="rule-desc">
+                  {r.description}{' '}
+                  <span className="mono" style={{ fontSize: 11 }}>
+                    ({r.match_pattern})
+                  </span>
+                </div>
+              </div>
+              <Switch.Root
+                className="radix-switch-root"
+                checked={r.enabled}
+                onCheckedChange={(checked) => void toggleRule(r.id, checked)}
+                aria-label={r.name}
+              >
+                <Switch.Thumb className="radix-switch-thumb" />
+              </Switch.Root>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+};

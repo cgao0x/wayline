@@ -1,0 +1,106 @@
+name: OpenTruth CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: UI Typecheck & Rust Unit Tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Frontend typecheck and build
+        working-directory: apps/ot-app/ui
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run typecheck
+          bun run build
+
+      - name: Run Rust workspace unit tests
+        run: cargo test -p ot-ipc-proto -p ot-core -p ot-net -p ot-ai -p ot-ssh -p ot-sync
+
+  build-desktop:
+    name: Build Desktop (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: opentruth-linux-x86_64
+          - os: macos-latest
+            artifact: opentruth-macos-universal
+          - os: windows-latest
+            artifact: opentruth-windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux WebKitGTK & tray dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            libssl-dev \
+            build-essential
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build frontend assets
+        working-directory: apps/ot-app/ui
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run build
+
+      - name: Build release binaries
+        run: cargo build --release -p ot-app --features custom-protocol -p ot-daemon
+
+      - name: Collect Linux/macOS binaries
+        if: matrix.os != 'windows-latest'
+        run: |
+          mkdir -p dist-artifacts
+          cp target/release/ot-app dist-artifacts/
+          cp target/release/ot-daemon dist-artifacts/
+
+      - name: Collect Windows binaries
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
+          Copy-Item target/release/ot-app.exe dist-artifacts/
+          Copy-Item target/release/ot-daemon.exe dist-artifacts/
+          if (Test-Path target/release/WebView2Loader.dll) {
+            Copy-Item target/release/WebView2Loader.dll dist-artifacts/
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist-artifacts/

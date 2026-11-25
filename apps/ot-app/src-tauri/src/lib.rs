@@ -1,0 +1,262 @@
+pub mod commands;
+pub mod state;
+
+use std::path::PathBuf;
+
+use specta_typescript::Typescript;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager};
+use tauri_specta::{collect_commands, Builder};
+
+use ot_core::BusEvent;
+
+use crate::state::AppState;
+
+/// Build the `tauri-specta` v2 builder registering every command across
+/// `net_*`, `traffic_*`, `ssh_*`, `ai_*`, and `sys_*`.
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new().commands(collect_commands![
+        commands::net::net_get_snapshot,
+        commands::net::net_set_connected,
+        commands::net::net_select_route,
+        commands::net::net_set_routing_mode,
+        commands::net::net_benchmark_routes,
+        commands::net::net_import_subscription,
+        commands::net::net_refresh_subscription,
+        commands::net::net_delete_subscription,
+        commands::traffic::traffic_subscribe,
+        commands::traffic::traffic_set_ui_visibility,
+        commands::traffic::traffic_override_policy,
+        commands::traffic::traffic_list_rules,
+        commands::traffic::traffic_toggle_rule,
+        commands::traffic::traffic_run_diagnostics,
+        commands::ssh::ssh_list_servers,
+        commands::ssh::ssh_verify_host_key,
+        commands::ssh::ssh_add_server,
+        commands::ssh::ssh_remove_server,
+        commands::ssh::ssh_refresh_telemetry,
+        commands::ssh::ssh_reload_service,
+        commands::ssh::ssh_pty_open,
+        commands::ssh::ssh_pty_write,
+        commands::ssh::ssh_pty_resize,
+        commands::ssh::ssh_pty_close,
+        commands::ssh::ssh_pty_capture_context,
+        commands::ai::ai_list_sessions,
+        commands::ai::ai_create_session,
+        commands::ai::ai_send_prompt,
+        commands::ai::ai_approve_plan,
+        commands::ai::ai_cancel_plan,
+        commands::ai::ai_abort_running_plan,
+        commands::ai::ai_deploy_dual_path_node,
+        commands::sys::sys_get_settings,
+        commands::sys::sys_list_configured_secrets,
+        commands::sys::sys_update_settings,
+        commands::sys::sys_set_secret,
+        commands::sys::sys_trigger_sync,
+        commands::sys::sys_get_audit_logs,
+        commands::sys::sys_reset_demo,
+    ])
+}
+
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let builder = specta_builder();
+
+    #[cfg(debug_assertions)]
+    {
+        let bindings_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../ui/src/bindings.ts");
+        if let Err(err) = builder.export(Typescript::default(), bindings_path) {
+            tracing::warn!("tauri-specta TypeScript export skipped: {err}");
+        }
+    }
+
+    tauri::Builder::default()
+        .invoke_handler(builder.invoke_handler())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let db_path = data_dir.join("opentruth.db");
+
+            let app_state = AppState::initialize(db_path)
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+
+            // Start 2000ms daemon heartbeat inside Tauri's async runtime.
+            let hb_daemon = app_state.daemon.clone();
+            let hb_ctrl = app_state.heartbeat_ctrl.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = hb_daemon.spawn_heartbeat_loop(hb_ctrl);
+            });
+
+            // Forward EventBus domain events to Tauri frontend listeners.
+            let mut rx = app_state.event_bus.subscribe();
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while let Ok(ev) = rx.recv().await {
+                    match ev {
+                        BusEvent::NetworkSnapshotChanged(snap) => {
+                            let _ = app_handle.emit("net:snapshot-changed", snap);
+                        }
+                        BusEvent::TrafficPolicyChanged {
+                            target_host,
+                            policy,
+                        } => {
+                            let _ = app_handle.emit(
+                                "traffic:policy-changed",
+                                serde_json::json!({ "target_host": target_host, "policy": policy }),
+                            );
+                        }
+                        BusEvent::ServerUpdated(srv) => {
+                            let _ = app_handle.emit("ssh:server-updated", srv);
+                        }
+                        BusEvent::SettingsChanged(settings) => {
+                            let _ = app_handle.emit("sys:settings-changed", settings);
+                        }
+                        BusEvent::DaemonCoreExited {
+                            exit_code,
+                            restarting,
+                            attempt,
+                        } => {
+                            let _ = app_handle.emit(
+                                "daemon:core-exited",
+                                serde_json::json!({
+                                    "exit_code": exit_code,
+                                    "restarting": restarting,
+                                    "attempt": attempt
+                                }),
+                            );
+                        }
+                        BusEvent::DaemonFailover { group, from, to } => {
+                            let _ = app_handle.emit(
+                                "daemon:failover",
+                                serde_json::json!({ "group": group, "from": from, "to": to }),
+                            );
+                        }
+                        BusEvent::AuditLogged(log) => {
+                            let _ = app_handle.emit("sys:audit-logged", log);
+                        }
+                    }
+                }
+            });
+
+            setup_system_tray(app)?;
+            app.manage(app_state);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            Ok(())
+        })
+        .on_window_event(|win, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                if let Some(state) = win.app_handle().try_state::<AppState>() {
+                    let st = state.inner().clone();
+                    tauri::async_runtime::block_on(async move {
+                        st.stop_local_mihomo().await;
+                    });
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building OpenTruth Tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let st = state.inner().clone();
+                    tauri::async_runtime::block_on(async move {
+                        st.stop_local_mihomo().await;
+                    });
+                }
+            }
+        });
+}
+
+fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "tray_show", "打开 OpenTruth 主窗口", true, None::<&str>)?;
+    let toggle_item = MenuItem::with_id(app, "tray_toggle_tun", "断开保护连接", true, None::<&str>)?;
+    let restore_item = MenuItem::with_id(app, "tray_restore_net", "应急恢复系统网络", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray_quit", "退出 OpenTruth", true, None::<&str>)?;
+
+    let menu = Menu::with_items(app, &[&show_item, &toggle_item, &restore_item, &quit_item])?;
+
+    let mut tray_builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("OpenTruth Client");
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+    let _tray = tray_builder
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray_show" => {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+            "tray_toggle_tun" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let st = state.inner().clone();
+                    tauri::async_runtime::spawn(async move {
+                        if st.connected.load(std::sync::atomic::Ordering::SeqCst) {
+                            st.stop_local_mihomo().await;
+                            if let Ok(snap) = st.build_network_snapshot() {
+                                st.event_bus
+                                    .publish(BusEvent::NetworkSnapshotChanged(snap));
+                            }
+                        }
+                    });
+                }
+            }
+            "tray_restore_net" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let st = state.inner().clone();
+                    tauri::async_runtime::spawn(async move {
+                        st.stop_local_mihomo().await;
+                        crate::state::force_disable_system_proxy();
+                        let _ = st.daemon.system_restore_network().await;
+                        if let Ok(snap) = st.build_network_snapshot() {
+                            st.event_bus
+                                .publish(BusEvent::NetworkSnapshotChanged(snap));
+                        }
+                    });
+                }
+            }
+            "tray_quit" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.heartbeat_ctrl.stop();
+                    let st = state.inner().clone();
+                    tauri::async_runtime::block_on(async move {
+                        st.stop_local_mihomo().await;
+                    });
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}

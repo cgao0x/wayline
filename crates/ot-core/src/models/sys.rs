@@ -1,0 +1,134 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use super::ai::{ApprovalDecision, RiskLevel};
+use super::net::RoutingMode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    System,
+}
+
+impl ThemeMode {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    pub fn from_db_str(s: &str) -> Option<Self> {
+        match s {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AppSettingsDto {
+    pub theme: ThemeMode,
+    pub routing_mode: RoutingMode,
+    pub active_route_id: Option<String>,
+    pub ai_model: String,
+    pub require_approval: bool,
+    pub readonly_auto: bool,
+    pub tun_mode: bool,
+    pub auto_failover: bool,
+    pub auto_launch: bool,
+    pub sidecar_width: u16,
+    pub sync_endpoint: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SettingsPatch {
+    pub theme: Option<ThemeMode>,
+    pub routing_mode: Option<RoutingMode>,
+    pub active_route_id: Option<Option<String>>,
+    pub ai_model: Option<String>,
+    pub require_approval: Option<bool>,
+    pub readonly_auto: Option<bool>,
+    pub tun_mode: Option<bool>,
+    pub auto_failover: Option<bool>,
+    pub auto_launch: Option<bool>,
+    pub sidecar_width: Option<u16>,
+    pub sync_endpoint: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretKind {
+    SshKey,
+    SubUrl,
+    AiKey,
+    CfToken,
+    SyncMasterKey,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SyncDeviceDto {
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub is_current: bool,
+    pub last_sync_at: i64,
+    pub last_revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SyncStatusDto {
+    pub last_sync_at: Option<i64>,
+    pub revision: u64,
+    pub devices: Vec<SyncDeviceDto>,
+    pub synced_entities: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AuditLogDto {
+    pub id: i64,
+    pub plan_id: String,
+    pub session_id: String,
+    pub server_id: String,
+    pub server_name: String,
+    pub model_used: String,
+    pub risk_level: RiskLevel,
+    pub approval_decision: ApprovalDecision,
+    pub command_text: String,
+    pub command_sha256: String,
+    pub exit_code: Option<i32>,
+    pub output_summary: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub created_at: i64,
+}
+
+/// Input payload for append-only audit log insertion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAuditLog {
+    pub plan_id: String,
+    pub session_id: String,
+    pub server_id: String,
+    pub server_name: String,
+    pub model_used: String,
+    pub risk_level: RiskLevel,
+    pub approval_decision: ApprovalDecision,
+    pub command_text: String,
+    pub command_sha256: String,
+    pub exit_code: Option<i32>,
+    pub output_summary: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncTombstone {
+    pub entity_type: String,
+    pub entity_id: String,
+    pub deleted_at: i64,
+}
