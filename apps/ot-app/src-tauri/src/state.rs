@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 use ot_ai::AiOrchestrator;
-use ot_core::models::{NetworkSnapshot, SettingsPatch};
+use ot_core::models::{NetworkSnapshot, RoutingMode, SettingsPatch};
 use ot_core::{AppError, AppResult, BusEvent, Database, EventBus};
 use ot_ipc_proto::CoreStartParams;
 use ot_net::compiler::{
@@ -52,6 +52,20 @@ pub struct LocalMihomoProcess {
     child: Child,
     runtime_dir: PathBuf,
     proxy_backup: Option<SystemProxyBackup>,
+}
+
+/// RAII guard for a headless benchmark-only `mihomo` child process (no TUN, no system proxy).
+pub struct EphemeralMihomoGuard {
+    child: Child,
+    runtime_dir: PathBuf,
+}
+
+impl Drop for EphemeralMihomoGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.runtime_dir);
+    }
 }
 
 impl Drop for LocalMihomoProcess {
@@ -524,6 +538,115 @@ impl AppState {
             message: format!("无法写入 mihomo 配置文件: {e}"),
         })?;
         Ok(cfg_path)
+    }
+
+    /// Spawn a temporary headless `mihomo` instance strictly for proxy URL-Test RTT benchmarking
+    /// without altering TUN state or system proxy settings.
+    pub async fn start_ephemeral_benchmark_mihomo(
+        &self,
+    ) -> AppResult<(MihomoClient, EphemeralMihomoGuard)> {
+        let exe_path = find_mihomo_binary()?;
+        let routes = self.db.list_routes_with_ir()?;
+        if routes.is_empty() {
+            return Err(AppError::ValidationError {
+                field: "routes".to_string(),
+                reason: "没有可供测速的节点".to_string(),
+            });
+        }
+        let rules = self.db.list_rules()?;
+
+        let bench_id = uuid::Uuid::new_v4().to_string();
+        let short_id = &bench_id[..8];
+        let runtime_dir = self
+            .db_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(format!("mihomo-bench-{short_id}"));
+        std::fs::create_dir_all(&runtime_dir).map_err(|e| AppError::KernelError {
+            message: format!("无法创建测速运行目录 {}: {e}", runtime_dir.display()),
+        })?;
+
+        #[cfg(windows)]
+        let controller_addr = format!(r"\\.\pipe\opentruth-bench-{short_id}");
+        #[cfg(not(windows))]
+        let controller_addr = runtime_dir.join("bench.sock").to_string_lossy().into_owned();
+
+        let mixed_port = probe_available_mixed_port();
+        let dns_port = probe_available_dns_port(mixed_port);
+        let compiled = compile_runtime_yaml(
+            &routes,
+            &rules,
+            RoutingMode::SmartSplit,
+            None,
+            false,
+            false,
+            mixed_port,
+            dns_port,
+            &controller_addr,
+            None,
+        )?;
+
+        let cfg_path = runtime_dir.join("config.yaml");
+        std::fs::write(&cfg_path, &compiled.yaml).map_err(|e| AppError::KernelError {
+            message: format!("无法写入测速配置文件: {e}"),
+        })?;
+
+        let log_path = runtime_dir.join("mihomo-bench.log");
+        let log_file = std::fs::File::create(&log_path).map_err(|e| AppError::KernelError {
+            message: format!("无法创建测速日志文件: {e}"),
+        })?;
+        let err_file = log_file.try_clone().map_err(|e| AppError::KernelError {
+            message: format!("无法克隆测速日志句柄: {e}"),
+        })?;
+
+        let mut cmd = Command::new(&exe_path);
+        cmd.arg("-d")
+            .arg(&runtime_dir)
+            .arg("-f")
+            .arg(&cfg_path)
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(err_file));
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let child = cmd.spawn().map_err(|e| {
+            let _ = std::fs::remove_dir_all(&runtime_dir);
+            AppError::KernelError {
+                message: format!("启动临时测速内核 {} 失败: {e}", exe_path.display()),
+            }
+        })?;
+
+        let mut guard = EphemeralMihomoGuard { child, runtime_dir };
+        let client = MihomoClient::new(compiled.controller_addr, compiled.controller_secret);
+
+        let mut ready = false;
+        for _ in 0..20 {
+            if let Ok(Some(status)) = guard.child.try_wait() {
+                let tail = read_log_tail(&log_path);
+                return Err(AppError::KernelError {
+                    message: format!("临时测速内核启动后立即退出 ({status}): {tail}"),
+                });
+            }
+            if client.get_connections().await.is_ok() {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+
+        if !ready {
+            let tail = read_log_tail(&log_path);
+            return Err(AppError::KernelError {
+                message: format!("临时测速控制通道未就绪: {tail}"),
+            });
+        }
+
+        Ok((client, guard))
     }
 }
 

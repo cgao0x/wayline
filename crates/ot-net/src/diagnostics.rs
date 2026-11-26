@@ -4,12 +4,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
 
-use ot_core::models::{BenchProgressEvent, DiagStepEvent, RouteNode};
+use ot_core::models::{BenchProgressEvent, DiagStepEvent};
 use ot_core::{AppResult, Database};
 
+use crate::compiler::resolve_route_proxy_names;
 use crate::mihomo::MihomoClient;
 
 /// Execute 4-step network diagnostics concurrently (`DohCheck`, `Tls13Alpn`,
@@ -376,11 +378,31 @@ mod tests {
         assert!(datacenter_connected > residential_connected);
         assert!(disconnected > residential_connected);
     }
+
+    #[tokio::test]
+    async fn app_probe_returns_none_on_blackhole_tcp_listener() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accept_task = tokio::spawn(async move {
+            let (_socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        });
+
+        let hello = build_tls12_client_hello("example.com");
+        assert_eq!(&hello[..3], &[0x16, 0x03, 0x01]);
+        assert!(hello.windows("example.com".len()).any(|w| w == b"example.com"));
+
+        // Local listener accepts TCP SYN-ACK immediately but never sends app-layer bytes.
+        let rtt = measure_app_probe_rtt(&addr.to_string(), &hello, Duration::from_millis(120)).await;
+        assert_eq!(rtt, None);
+        accept_task.abort();
+    }
 }
 
 /// Concurrent RTT benchmark pool backed by `tokio::sync::Semaphore`.
-/// Measures real delay via `mihomo` `/proxies/{name}/delay` when connected,
-/// falling back to direct TCP connect latency against the route's server:port.
+/// Measures real proxy URL-Test RTT via `mihomo` `/proxies/{name}/delay`,
+/// falling back to an application-layer TLS ClientHello / HTTP HEAD probe
+/// when no `mihomo` instance is available.
 pub async fn benchmark_routes_concurrent<F>(
     db: &Database,
     mihomo: Option<&MihomoClient>,
@@ -393,6 +415,7 @@ where
 {
     let started_at = Instant::now();
     let all_records = db.list_routes_with_ir()?;
+    let proxy_names = resolve_route_proxy_names(&all_records);
     let target_records: Vec<_> = match route_ids {
         Some(ids) if !ids.is_empty() => all_records
             .into_iter()
@@ -411,9 +434,13 @@ where
         let permit = Arc::clone(&sem);
         let tx = tx.clone();
         let mihomo_opt = mihomo.cloned();
+        let proxy_name = proxy_names
+            .get(&rec.route.id)
+            .cloned()
+            .unwrap_or_else(|| rec.route.name.clone());
         tokio::spawn(async move {
             let _guard = permit.acquire_owned().await.ok();
-            let rtt = measure_route_rtt(&rec.route, &rec.proxy_ir_json, mihomo_opt.as_ref()).await;
+            let rtt = measure_route_rtt(&proxy_name, &rec.proxy_ir_json, mihomo_opt.as_ref()).await;
             let _ = tx.send((rec.route.id, rtt)).await;
         });
     }
@@ -438,20 +465,23 @@ where
 }
 
 async fn measure_route_rtt(
-    route: &RouteNode,
+    proxy_name: &str,
     proxy_ir_json: &str,
     mihomo: Option<&MihomoClient>,
 ) -> Option<u32> {
     if let Some(client) = mihomo {
-        if let Ok(delay) = client
-            .delay_test(&route.name, "https://www.gstatic.com/generate_204", 3500)
+        return match client
+            .delay_test(proxy_name, "https://www.gstatic.com/generate_204", 4000)
             .await
         {
-            return Some(delay);
-        }
+            Ok(delay) => Some(delay.max(1)),
+            Err(_) => None,
+        };
     }
 
-    // Fallback: direct TCP handshake RTT against server:port from sanitized IR.
+    // Fallback when no mihomo binary exists: send a real application-layer
+    // probe (TLS ClientHello or HTTP HEAD) and measure time to first remote response byte
+    // so local TUN SYN-ACK fast paths cannot forge 1 ms latencies.
     let val: serde_json::Value = serde_json::from_str(proxy_ir_json).ok()?;
     let target_obj = if val.is_array() {
         val.as_array()?.first()?
@@ -459,12 +489,106 @@ async fn measure_route_rtt(
         &val
     };
     let host = target_obj.get("server")?.as_str()?;
-    let port = target_obj.get("port")?.as_u64()?;
-    let addr = format!("{host}:{port}");
+    let port = target_obj.get("port")?.as_u64()? as u16;
+    let sni = target_obj
+        .get("servername")
+        .or_else(|| target_obj.get("sni"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(host);
+    let uses_tls = target_obj
+        .get("tls")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || matches!(port, 443 | 8443 | 2053 | 2083 | 2087 | 2096)
+        || matches!(
+            target_obj.get("type").and_then(|v| v.as_str()),
+            Some("trojan" | "anytls")
+        );
 
+    let probe = if uses_tls {
+        build_tls12_client_hello(sni)
+    } else {
+        format!("HEAD / HTTP/1.1\r\nHost: {sni}\r\nConnection: close\r\n\r\n").into_bytes()
+    };
+
+    let addr = format!("{host}:{port}");
+    measure_app_probe_rtt(&addr, &probe, Duration::from_millis(2500)).await
+}
+
+async fn measure_app_probe_rtt(addr: &str, probe: &[u8], timeout: Duration) -> Option<u32> {
     let start = Instant::now();
-    match tokio::time::timeout(Duration::from_millis(2500), TcpStream::connect(&addr)).await {
-        Ok(Ok(_stream)) => Some(start.elapsed().as_millis().max(1) as u32),
-        _ => None,
+    let mut stream = tokio::time::timeout(timeout, TcpStream::connect(addr))
+        .await
+        .ok()?
+        .ok()?;
+    let _ = stream.set_nodelay(true);
+
+    let rem = timeout.saturating_sub(start.elapsed());
+    if rem.is_zero() {
+        return None;
     }
+    tokio::time::timeout(rem, stream.write_all(probe))
+        .await
+        .ok()?
+        .ok()?;
+
+    let rem = timeout.saturating_sub(start.elapsed());
+    if rem.is_zero() {
+        return None;
+    }
+    let mut buf = [0u8; 64];
+    let n = tokio::time::timeout(rem, stream.read(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    if n > 0 {
+        Some(start.elapsed().as_millis().max(1) as u32)
+    } else {
+        None
+    }
+}
+
+fn build_tls12_client_hello(sni: &str) -> Vec<u8> {
+    let mut body = Vec::with_capacity(96 + sni.len());
+    // TLS 1.2 client version + 32-byte random
+    body.extend_from_slice(&[0x03, 0x03]);
+    body.extend_from_slice(&[0x4f; 32]);
+    // Session ID length = 0
+    body.push(0x00);
+    // Cipher suites (4 bytes: TLS_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)
+    body.extend_from_slice(&[0x00, 0x04, 0x13, 0x01, 0xc0, 0x2b]);
+    // Compression methods (1 byte: null)
+    body.extend_from_slice(&[0x01, 0x00]);
+
+    // Extensions: SNI (0x0000) when host is a DNS name
+    let is_ip = sni.parse::<std::net::IpAddr>().is_ok();
+    if !is_ip && !sni.is_empty() && sni.len() <= 253 {
+        let name_bytes = sni.as_bytes();
+        let list_len = (name_bytes.len() + 3) as u16;
+        let ext_len = list_len + 2;
+        let total_ext_len = ext_len + 4;
+        body.extend_from_slice(&total_ext_len.to_be_bytes());
+        body.extend_from_slice(&[0x00, 0x00]); // server_name
+        body.extend_from_slice(&ext_len.to_be_bytes());
+        body.extend_from_slice(&list_len.to_be_bytes());
+        body.push(0x00); // host_name
+        body.extend_from_slice(&(name_bytes.len() as u16).to_be_bytes());
+        body.extend_from_slice(name_bytes);
+    } else {
+        body.extend_from_slice(&[0x00, 0x00]);
+    }
+
+    let hs_len = body.len();
+    let mut record = Vec::with_capacity(9 + hs_len);
+    // Record header: Handshake (0x16), TLS 1.0 record compat (0x03, 0x01)
+    record.extend_from_slice(&[0x16, 0x03, 0x01]);
+    record.extend_from_slice(&((hs_len + 4) as u16).to_be_bytes());
+    // Handshake header: ClientHello (0x01) + 24-bit length
+    record.push(0x01);
+    record.push(((hs_len >> 16) & 0xff) as u8);
+    record.push(((hs_len >> 8) & 0xff) as u8);
+    record.push((hs_len & 0xff) as u8);
+    record.extend_from_slice(&body);
+    record
 }

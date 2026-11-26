@@ -109,11 +109,28 @@ pub async fn net_benchmark_routes(
     route_ids: Option<Vec<String>>,
     on_event: Channel<BenchProgressEvent>,
 ) -> AppResult<()> {
-    let mihomo = state.mihomo.read().await.clone();
-    benchmark_routes_concurrent(&state.db, mihomo.as_ref(), route_ids, 8, |ev| {
-        let _ = on_event.send(ev);
-    })
-    .await
+    if let Some(client) = state.mihomo.read().await.clone() {
+        return benchmark_routes_concurrent(&state.db, Some(&client), route_ids, 8, |ev| {
+            let _ = on_event.send(ev);
+        })
+        .await;
+    }
+
+    match state.start_ephemeral_benchmark_mihomo().await {
+        Ok((client, _guard)) => {
+            benchmark_routes_concurrent(&state.db, Some(&client), route_ids, 8, |ev| {
+                let _ = on_event.send(ev);
+            })
+            .await
+        }
+        Err(err) => {
+            tracing::warn!("未能启动临时 mihomo 测速内核，回退到直连应用层探针: {err}");
+            benchmark_routes_concurrent(&state.db, None, route_ids, 8, |ev| {
+                let _ = on_event.send(ev);
+            })
+            .await
+        }
+    }
 }
 
 #[tauri::command]
