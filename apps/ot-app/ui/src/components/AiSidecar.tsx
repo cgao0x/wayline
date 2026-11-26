@@ -18,8 +18,8 @@ import {
   Server,
   Settings,
   Shield,
-  Sparkles,
   Square,
+  TerminalSquare,
   Trash2,
   X,
 } from 'lucide-react';
@@ -386,7 +386,7 @@ export const AiSidecar: React.FC = () => {
     <aside className="ai-sidecar" aria-label={t('ai.title')}>
       <div className="sidecar-head">
         <div className="sidecar-head-left">
-          <Sparkles size={14} className="sidecar-brand-icon" aria-hidden="true" />
+          <TerminalSquare size={15} strokeWidth={1.5} className="sidecar-brand-icon" aria-hidden="true" />
           <span className="sidecar-title">{t('ai.title')}</span>
           <Select.Root value={scopeValue} onValueChange={handleScopeChange}>
             <Select.Trigger
@@ -591,7 +591,7 @@ export const AiSidecar: React.FC = () => {
           return (
             <div key={m.id} className="msg-ai">
               <div className="msg-ai-label">
-                <Sparkles size={12} />
+                <TerminalSquare size={13} strokeWidth={1.5} />
                 <span>OpenTruth Copilot</span>
               </div>
               {renderedContent && (

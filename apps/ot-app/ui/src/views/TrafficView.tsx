@@ -25,6 +25,27 @@ function policyLabelKey(pol: TrafficPolicy): I18nKey {
   }
 }
 
+function buildSmoothPath(pts: ReadonlyArray<readonly [number, number]>, maxY: number): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M${pts[0][0]},${pts[0][1]}`;
+  if (pts.length === 2) {
+    return `M${pts[0][0]},${pts[0][1]} L${pts[1][0]},${pts[1][1]}`;
+  }
+  const parts = [`M${pts[0][0]},${pts[0][1]}`];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = Number((p1[0] + (p2[0] - p0[0]) / 6).toFixed(1));
+    const cp1y = Number(Math.min(maxY, Math.max(0, p1[1] + (p2[1] - p0[1]) / 6)).toFixed(1));
+    const cp2x = Number((p2[0] - (p3[0] - p1[0]) / 6).toFixed(1));
+    const cp2y = Number(Math.min(maxY, Math.max(0, p2[1] - (p3[1] - p1[1]) / 6)).toFixed(1));
+    parts.push(`C${cp1x},${cp1y} ${cp2x},${cp2y} ${p2[0]},${p2[1]}`);
+  }
+  return parts.join(' ');
+}
+
 function renderSparklineSvg(
   downArr: number[],
   upArr: number[],
@@ -32,31 +53,42 @@ function renderSparklineSvg(
 ) {
   const down = downArr.length > 0 ? downArr : [0, 0];
   const up = upArr.length > 0 ? upArr : [0, 0];
-  const w = 600;
-  const h = 64;
-  const padTop = 6;
-  const padBottom = 4;
+  const w = 640;
+  const h = 132;
+  const padTop = 12;
+  const padBottom = 16;
+  const padLeft = 2;
+  const padRight = 54;
+  const plotW = w - padLeft - padRight;
+  const baselineY = h - padBottom;
   const maxVal = Math.max(6, ...down, ...up) * 1.15;
+  const midVal = maxVal / 2;
+
+  const formatTick = (val: number): string =>
+    val === 0 ? '0 Mbps' : `${val >= 10 ? Math.round(val) : val.toFixed(1)} M`;
 
   const buildPoints = (arr: number[]) =>
     arr.map((v, idx) => {
-      const x = arr.length === 1 ? w : (idx / (arr.length - 1)) * w;
+      const x =
+        arr.length === 1
+          ? padLeft + plotW
+          : padLeft + (idx / (arr.length - 1)) * plotW;
       const y =
-        h - padBottom - (Math.max(0, v) / maxVal) * (h - padTop - padBottom);
+        baselineY - (Math.max(0, v) / maxVal) * (baselineY - padTop);
       return [Number(x.toFixed(1)), Number(y.toFixed(1))] as const;
     });
 
   const dPts = buildPoints(down);
   const uPts = buildPoints(up);
-  const dLine = dPts
-    .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`)
-    .join(' ');
-  const uLine = uPts
-    .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`)
-    .join(' ');
-  const dArea = `${dLine} L${w},${h - padBottom} L0,${h - padBottom} Z`;
+  const dLine = buildSmoothPath(dPts, baselineY);
+  const uLine = buildSmoothPath(uPts, baselineY);
+  const firstX = dPts[0]?.[0] ?? padLeft;
+  const lastX = dPts[dPts.length - 1]?.[0] ?? padLeft + plotW;
+  const dArea = `${dLine} L${lastX},${baselineY} L${firstX},${baselineY} Z`;
   const lastD = dPts[dPts.length - 1];
   const lastU = uPts[uPts.length - 1];
+  const midY = Number(((padTop + baselineY) / 2).toFixed(1));
+  const plotEndX = padLeft + plotW;
 
   return (
     <svg
@@ -67,34 +99,51 @@ function renderSparklineSvg(
     >
       <defs>
         <linearGradient id="otDownFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
-          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
         </linearGradient>
       </defs>
-      <line x1="0" y1="18" x2={w} y2="18" className="sparkline-gridline" />
-      <line x1="0" y1="40" x2={w} y2="40" className="sparkline-gridline" />
+      <line x1={padLeft} y1={padTop} x2={plotEndX} y2={padTop} className="sparkline-gridline" />
+      <line x1={padLeft} y1={midY} x2={plotEndX} y2={midY} className="sparkline-gridline" />
+      <line x1={padLeft} y1={baselineY} x2={plotEndX} y2={baselineY} className="sparkline-gridline" />
+      <text x={w - 2} y={padTop + 3} textAnchor="end" className="sparkline-tick">
+        {formatTick(maxVal)}
+      </text>
+      <text x={w - 2} y={midY + 3} textAnchor="end" className="sparkline-tick">
+        {formatTick(midVal)}
+      </text>
+      <text x={w - 2} y={baselineY + 3} textAnchor="end" className="sparkline-tick">
+        0 Mbps
+      </text>
       <path d={dArea} fill="url(#otDownFill)" />
+      <path
+        d={uLine}
+        fill="none"
+        stroke="var(--ink-secondary)"
+        strokeOpacity="0.6"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
       <path
         d={dLine}
         fill="none"
         stroke="var(--accent)"
-        strokeWidth="1.8"
+        strokeWidth="2"
         strokeLinejoin="round"
         strokeLinecap="round"
-      />
-      <path
-        d={uLine}
-        fill="none"
-        stroke="var(--ok)"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        strokeDasharray="4 2"
       />
       {showDots && lastD && lastU && (
         <>
-          <circle cx={lastD[0]} cy={lastD[1]} r="3" fill="var(--accent)" />
-          <circle cx={lastU[0]} cy={lastU[1]} r="2.6" fill="var(--ok)" />
+          <circle cx={lastU[0]} cy={lastU[1]} r="2.5" fill="var(--ink-secondary)" />
+          <circle
+            cx={lastD[0]}
+            cy={lastD[1]}
+            r="3.5"
+            fill="var(--accent)"
+            stroke="var(--surface-bg)"
+            strokeWidth="1.5"
+          />
         </>
       )}
     </svg>
@@ -207,23 +256,23 @@ export const TrafficView: React.FC = () => {
       <div className="telemetry-grid">
         <div className="metric-cell">
           <div className="metric-label">{t('traffic.downRate')}</div>
-          <div className="metric-value mono tabular">
+          <div className="metric-value metric-figure mono tabular">
             {downMbps.toFixed(1)} Mbps
           </div>
         </div>
         <div className="metric-cell">
           <div className="metric-label">{t('traffic.upRate')}</div>
-          <div className="metric-value mono tabular">
+          <div className="metric-value metric-figure mono tabular">
             {upMbps.toFixed(1)} Mbps
           </div>
         </div>
         <div className="metric-cell">
           <div className="metric-label">{t('traffic.activeConns')}</div>
-          <div className="metric-value mono tabular">{activeConnCount}</div>
+          <div className="metric-value metric-figure mono tabular">{activeConnCount}</div>
         </div>
         <div className="metric-cell">
           <div className="metric-label">{t('traffic.blockedToday')}</div>
-          <div className="metric-value mono tabular">
+          <div className="metric-value metric-figure mono tabular">
             {trafficFrame?.blocked_today_count ?? 0}
           </div>
         </div>
@@ -402,12 +451,6 @@ export const TrafficView: React.FC = () => {
                       : c.policy === 'direct'
                         ? 'dot-warn'
                         : 'dot-ok';
-                  const badgeCls =
-                    c.policy === 'reject'
-                      ? 'pol-block'
-                      : c.policy === 'direct'
-                        ? 'pol-direct'
-                        : 'pol-proxy';
 
                   return (
                     <tr key={c.id} className="data-row">
@@ -444,9 +487,6 @@ export const TrafficView: React.FC = () => {
                             gap: 6,
                           }}
                         >
-                          <span className={`policy-badge ${badgeCls}`}>
-                            {t(policyLabelKey(c.policy))}
-                          </span>
                           <Select.Root
                             value={c.policy}
                             onValueChange={(val) =>
@@ -458,10 +498,13 @@ export const TrafficView: React.FC = () => {
                             }
                           >
                             <Select.Trigger
-                              className="radix-select-trigger"
+                              className="radix-select-trigger policy-select-trigger"
                               aria-label={`覆写 ${c.target_host} 策略`}
                             >
-                              <Select.Value />
+                              <span className="policy-select-val">
+                                <span className={`status-dot ${dotCls}`} aria-hidden="true" />
+                                <Select.Value />
+                              </span>
                               <Select.Icon>
                                 <ChevronDown size={11} aria-hidden="true" />
                               </Select.Icon>

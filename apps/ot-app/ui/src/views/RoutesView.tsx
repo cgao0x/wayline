@@ -101,7 +101,7 @@ export const RoutesView: React.FC = () => {
             }
           >
             <span
-              className={`status-dot ${connected ? 'dot-ok pulse' : 'dot-muted'}`}
+              className={`status-dot ${connected ? 'dot-ok' : 'dot-muted'}`}
             />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {connected
@@ -112,7 +112,7 @@ export const RoutesView: React.FC = () => {
         </div>
         <div className="metric-cell">
           <div className="metric-label">{t('routes.latency')}</div>
-          <div className="metric-value mono tabular">
+          <div className="metric-value metric-figure mono tabular">
             {connected &&
             activeRoute?.latency_ms !== null &&
             activeRoute?.latency_ms !== undefined
@@ -301,7 +301,7 @@ export const RoutesView: React.FC = () => {
                   <div>
                     <div className="route-cell-main">
                       <span
-                        className={`status-dot ${dotClass}${isCur ? ' pulse' : ''}`}
+                        className={`status-dot ${dotClass}`}
                       />
                       <span>{r.name}</span>
                     </div>

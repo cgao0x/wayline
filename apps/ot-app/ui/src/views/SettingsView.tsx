@@ -85,6 +85,26 @@ const DEFAULT_PROVIDER_HINTS: Record<
   },
 };
 
+function formatPlatformName(platform: string): string {
+  const norm = platform.trim().toLowerCase();
+  switch (norm) {
+    case 'macos':
+    case 'darwin':
+      return 'macOS';
+    case 'windows':
+    case 'win32':
+      return 'Windows';
+    case 'linux':
+      return 'Linux';
+    case 'android':
+      return 'Android';
+    case 'ios':
+      return 'iOS';
+    default:
+      return platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Device';
+  }
+}
+
 function loadProviderMetaMap(): Partial<Record<ProviderId, ProviderMeta>> {
   if (typeof localStorage === 'undefined') return {};
   try {
@@ -439,16 +459,9 @@ export const SettingsView: React.FC = () => {
           {devices.map((d) => (
             <div key={d.device_id} className="setting-row">
               <div>
-                <div className="setting-title">
-                  {d.device_name}{' '}
-                  {d.is_current && (
-                    <span className="source-pill dual" style={{ marginLeft: 6 }}>
-                      {t('settings.currentDevice')}
-                    </span>
-                  )}
-                </div>
+                <div className="setting-title">{d.device_name}</div>
                 <div className="setting-sub">
-                  {d.platform.toUpperCase()} · rev.{d.last_revision}
+                  {formatPlatformName(d.platform)} · rev.{d.last_revision}
                 </div>
               </div>
               <span className="mono tabular" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>

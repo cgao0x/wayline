@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
+  Activity,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -10,7 +11,6 @@ import {
   RotateCw,
   Search,
   Server,
-  Sparkles,
   Terminal as TerminalIcon,
   Trash2,
   X,
@@ -430,7 +430,7 @@ export const ServersView: React.FC = () => {
                 );
               }}
             >
-              <Sparkles size={12} aria-hidden="true" />
+              <Activity size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>{t('servers.aiInspect')}</span>
             </button>
             <button
@@ -445,7 +445,7 @@ export const ServersView: React.FC = () => {
                 }
               }}
             >
-              <TerminalIcon size={12} aria-hidden="true" />
+              <TerminalIcon size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>
                 {detailExpanded && serverSubTab === 'shell'
                   ? t('servers.hideSsh')

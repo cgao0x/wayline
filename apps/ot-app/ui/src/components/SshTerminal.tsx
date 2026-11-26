@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { Copy, Sparkles } from 'lucide-react';
+import { Copy, TerminalSquare } from 'lucide-react';
 import { bridge, encodeBase64Utf8, SHELL_SNIPPETS } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/i18n';
@@ -288,7 +288,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
     <div className="term-panel">
       <div className="term-bar">
         <div className="term-bar-left">
-          <span className={`status-dot ${connected ? 'dot-ok pulse' : 'dot-muted'}`} />
+          <span className={`status-dot ${connected ? 'dot-ok' : 'dot-muted'}`} />
           <span className="mono term-bar-host">
             {server.username}@{server.name} ({server.host}:{server.port})
           </span>
@@ -302,7 +302,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
             type="button"
             onClick={() => void handleSendToAi()}
           >
-            <Sparkles size={11} aria-hidden="true" />
+            <TerminalSquare size={12} strokeWidth={1.5} aria-hidden="true" />
             <span>{t('terminal.btnAi')}</span>
           </button>
           <button

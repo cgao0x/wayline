@@ -434,7 +434,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 <div className="conn-dock-status">
                   <span
                     className={`status-dot ${
-                      connected ? 'dot-ok pulse' : 'dot-muted'
+                      connected ? 'dot-ok' : 'dot-muted'
                     }`}
                   />
                   <span>{connected ? t('shell.statusProtected') : t('shell.statusDisconnected')}</span>

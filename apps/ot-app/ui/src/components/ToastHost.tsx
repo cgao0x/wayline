@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, AlertTriangle, Check, Sparkles, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, Info, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
 export const ToastHost: React.FC = () => {
@@ -19,11 +19,11 @@ export const ToastHost: React.FC = () => {
               ? AlertTriangle
               : t.tone === 'err'
                 ? AlertCircle
-                : Sparkles;
+                : Info;
         return (
           <div key={t.id} className={`toast-msg toast-${t.tone}`}>
             <span className="toast-icon-badge" aria-hidden="true">
-              <Icon size={11} className="svg-icon" />
+              <Icon size={14} strokeWidth={1.5} className="svg-icon" />
             </span>
             <span className="toast-text">{t.text}</span>
             <button
