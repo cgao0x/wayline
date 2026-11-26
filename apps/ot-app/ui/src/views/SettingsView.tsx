@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { AVAILABLE_MODELS, bridge, isTauriRuntime } from '@/api/bridge';
@@ -22,6 +23,7 @@ import {
   AppErrorException,
   formatAppError,
   type ApprovalDecision,
+  type DaemonStatusDto,
   type LanguagePreference,
   type RiskLevel,
   type TelemetryRefreshIntervalSec,
@@ -254,7 +256,24 @@ export const SettingsView: React.FC = () => {
   const [expandedAuditId, setExpandedAuditId] = useState<number | null>(null);
   const [auditLimit, setAuditLimit] = useState<number>(10);
   const [exportingLogs, setExportingLogs] = useState(false);
+  const [daemonStatus, setDaemonStatus] = useState<DaemonStatusDto | null>(null);
+  const [installingDaemon, setInstallingDaemon] = useState(false);
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void bridge
+      .sys_get_daemon_status()
+      .then((res) => {
+        if (active) setDaemonStatus(res);
+      })
+      .catch(() => {
+        // ignore daemon status probe error on non-Linux or shutdown
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setEndpointDraft(providerMeta[providerKeyId]?.baseUrl ?? '');
@@ -393,6 +412,27 @@ export const SettingsView: React.FC = () => {
       pushToast(msg, 'err');
     } finally {
       setExportingLogs(false);
+    }
+  };
+
+  const handleInstallDaemon = async () => {
+    if (installingDaemon) return;
+    setInstallingDaemon(true);
+    try {
+      const status = await bridge.sys_install_daemon();
+      setDaemonStatus(status);
+      pushToast(t('settings.daemonInstallOk'), 'ok');
+      await updateSettings({ tun_mode: true });
+    } catch (err) {
+      const msg =
+        err instanceof AppErrorException
+          ? formatAppError(err.appError)
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      pushToast(msg, 'err');
+    } finally {
+      setInstallingDaemon(false);
     }
   };
 
@@ -941,16 +981,40 @@ export const SettingsView: React.FC = () => {
                 <InfoHint text={t('settings.tunSub')} />
               </div>
             </div>
-            <Switch.Root
-              className="radix-switch-root"
-              checked={settings?.tun_mode ?? true}
-              onCheckedChange={(checked) =>
-                void updateSettings({ tun_mode: checked })
-              }
-              aria-label={t('settings.tunTitle')}
-            >
-              <Switch.Thumb className="radix-switch-thumb" />
-            </Switch.Root>
+            <div className="setting-row-actions">
+              {daemonStatus?.running ? (
+                <span className="daemon-badge ready">
+                  <ShieldCheck size={12} aria-hidden="true" />
+                  <span>{t('settings.daemonReady')}</span>
+                </span>
+              ) : daemonStatus?.can_auto_install ? (
+                <button
+                  type="button"
+                  className="ghost-btn daemon-auth-btn"
+                  disabled={installingDaemon}
+                  onClick={() => void handleInstallDaemon()}
+                >
+                  <ShieldCheck size={12} aria-hidden="true" />
+                  <span>
+                    {installingDaemon
+                      ? t('settings.daemonAuthorizing')
+                      : t('settings.daemonAuthorize')}
+                  </span>
+                </button>
+              ) : daemonStatus ? (
+                <span className="daemon-badge offline">{t('settings.daemonStopped')}</span>
+              ) : null}
+              <Switch.Root
+                className="radix-switch-root"
+                checked={settings?.tun_mode ?? true}
+                onCheckedChange={(checked) =>
+                  void updateSettings({ tun_mode: checked })
+                }
+                aria-label={t('settings.tunTitle')}
+              >
+                <Switch.Thumb className="radix-switch-thumb" />
+              </Switch.Root>
+            </div>
           </div>
           <div className="setting-row">
             <div>

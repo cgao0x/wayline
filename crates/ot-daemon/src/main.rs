@@ -29,14 +29,10 @@ async fn main() {
                 .unwrap_or_else(|| PathBuf::from("runtime.yaml"))
         });
     let mihomo_bin = std::env::var("OPENTRUTH_MIHOMO_BIN")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            if cfg!(windows) {
-                PathBuf::from("mihomo.exe")
-            } else {
-                PathBuf::from("mihomo")
-            }
-        });
+        .unwrap_or_else(resolve_mihomo_binary);
     let allowed_uid = std::env::var("OPENTRUTH_ALLOWED_UID")
         .ok()
         .and_then(|s| s.parse::<u32>().ok());
@@ -90,6 +86,36 @@ async fn main() {
             }
         }
     }
+}
+
+fn resolve_mihomo_binary() -> PathBuf {
+    let names: &[&str] = if cfg!(windows) {
+        &["mihomo.exe"]
+    } else {
+        &["mihomo", "verge-mihomo"]
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        for dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
+            for name in names {
+                let candidate = std::path::Path::new(dir).join(name);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    PathBuf::from(names[0])
 }
 
 async fn shutdown_signal() {

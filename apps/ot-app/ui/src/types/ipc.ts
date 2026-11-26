@@ -509,6 +509,14 @@ export interface AuditExportResultDto {
   count: number;
 }
 
+export interface DaemonStatusDto {
+  installed: boolean;
+  running: boolean;
+  tun_iface: string | null;
+  endpoint: string;
+  can_auto_install: boolean;
+}
+
 // -----------------------------------------------------------------------------
 // Channel & UI Metadata Helpers
 // -----------------------------------------------------------------------------

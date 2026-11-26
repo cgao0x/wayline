@@ -49,12 +49,15 @@ impl IpcListener {
             let sock_path = PathBuf::from(&endpoint);
             if let Some(parent) = sock_path.parent() {
                 std::fs::create_dir_all(parent)?;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755));
             }
             if sock_path.exists() {
                 let _ = std::fs::remove_file(&sock_path);
             }
             let listener = tokio::net::UnixListener::bind(&sock_path)?;
-            let perms = std::fs::Permissions::from_mode(0o660);
+            // World-rw socket protected by kernel SO_PEERCRED UID verification in `verify_unix_peer`,
+            // allowing unprivileged desktop users to talk to root-run `ot-daemon`.
+            let perms = std::fs::Permissions::from_mode(0o666);
             std::fs::set_permissions(&sock_path, perms)?;
             tracing::info!("ot-daemon UDS bound at {}", sock_path.display());
             Ok(Self {

@@ -362,6 +362,7 @@ impl AppState {
         let dns_port = probe_available_dns_port(mixed_port);
 
         if settings.tun_mode {
+            let daemon_controller_addr = ot_net::default_mihomo_controller_addr();
             let compiled_tun = compile_runtime_yaml(
                 &routes,
                 &rules,
@@ -371,7 +372,7 @@ impl AppState {
                 settings.auto_failover,
                 mixed_port,
                 dns_port,
-                &controller_addr,
+                &daemon_controller_addr,
                 None,
             )?;
 
@@ -545,7 +546,13 @@ impl AppState {
         let controller_addr = existing_client
             .as_ref()
             .map(|c| c.controller_addr().to_string())
-            .unwrap_or_else(|| self.local_controller_addr());
+            .unwrap_or_else(|| {
+                if is_daemon {
+                    ot_net::default_mihomo_controller_addr()
+                } else {
+                    self.local_controller_addr()
+                }
+            });
 
         let compiled = compile_runtime_yaml(
             &routes,
@@ -725,7 +732,7 @@ impl AppState {
     }
 }
 
-fn find_mihomo_binary() -> AppResult<PathBuf> {
+pub(crate) fn find_mihomo_binary() -> AppResult<PathBuf> {
     if let Some(env_bin) = std::env::var_os("OPENTRUTH_MIHOMO_BIN") {
         if !env_bin.is_empty() {
             let p = PathBuf::from(&env_bin);

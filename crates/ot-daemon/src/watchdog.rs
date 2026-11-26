@@ -188,6 +188,18 @@ impl WatchdogController {
         if let Some(parent) = guard.runtime_config_path.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
+        #[cfg(unix)]
+        if !p.controller_addr.starts_with(r"\\.\pipe\") {
+            use std::os::unix::fs::PermissionsExt;
+            let ctl_path = Path::new(&p.controller_addr);
+            if let Some(parent) = ctl_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755));
+            }
+            if ctl_path.exists() {
+                let _ = std::fs::remove_file(ctl_path);
+            }
+        }
         if let Err(err) = tokio::fs::write(&guard.runtime_config_path, p.runtime_yaml.as_bytes()).await
         {
             guard.state = DaemonState::EmergencyRollback;
@@ -198,30 +210,57 @@ impl WatchdogController {
             )));
         }
 
+        let log_path = mihomo_log_path(&guard.runtime_config_path);
         match spawn_mihomo_process(&guard.mihomo_bin, &guard.runtime_config_path) {
             Ok(mut child) => {
-                // Verify mihomo survives initial startup (catches TUN permission or port errors).
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        guard.state = DaemonState::EmergencyRollback;
-                        let _ = restore_from_snapshot(&guard.snapshot_path);
-                        guard.state = DaemonState::Idle;
-                        return Err(internal_err(format!(
-                            "mihomo core exited immediately after start ({status})"
-                        )));
+                // Verify mihomo survives initial startup and wait for its controller UDS.
+                for _ in 0..50 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            let tail = read_mihomo_log_tail(&log_path);
+                            guard.state = DaemonState::EmergencyRollback;
+                            let _ = restore_from_snapshot(&guard.snapshot_path);
+                            guard.state = DaemonState::Idle;
+                            return Err(internal_err(format!(
+                                "mihomo core exited immediately after start ({status}): {tail}"
+                            )));
+                        }
+                        Err(err) => {
+                            let _ = child.kill().await;
+                            let _ = child.wait().await;
+                            guard.state = DaemonState::EmergencyRollback;
+                            let _ = restore_from_snapshot(&guard.snapshot_path);
+                            guard.state = DaemonState::Idle;
+                            return Err(internal_err(format!(
+                                "failed to probe mihomo child liveness: {err}"
+                            )));
+                        }
+                        Ok(None) => {
+                            #[cfg(unix)]
+                            if !p.controller_addr.starts_with(r"\\.\pipe\") {
+                                if Path::new(&p.controller_addr).exists() {
+                                    break;
+                                }
+                            } else {
+                                break;
+                            }
+                            #[cfg(not(unix))]
+                            break;
+                        }
                     }
-                    Err(err) => {
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
-                        guard.state = DaemonState::EmergencyRollback;
-                        let _ = restore_from_snapshot(&guard.snapshot_path);
-                        guard.state = DaemonState::Idle;
-                        return Err(internal_err(format!(
-                            "failed to probe mihomo child liveness: {err}"
-                        )));
+                }
+
+                #[cfg(unix)]
+                if !p.controller_addr.starts_with(r"\\.\pipe\") {
+                    use std::os::unix::fs::PermissionsExt;
+                    let ctl_path = Path::new(&p.controller_addr);
+                    if ctl_path.exists() {
+                        let _ = std::fs::set_permissions(
+                            ctl_path,
+                            std::fs::Permissions::from_mode(0o666),
+                        );
                     }
-                    Ok(None) => {}
                 }
 
                 let pid = child.id().unwrap_or(0);
@@ -458,21 +497,74 @@ impl WatchdogController {
 
     async fn stop_child_locked(guard: &mut WatchdogInner) {
         if let Some(mut child) = guard.core_child.take() {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            #[cfg(unix)]
+            let exited_gracefully = if let Some(pid) = child.id() {
+                let _ = std::process::Command::new("kill")
+                    .args(["-TERM", &pid.to_string()])
+                    .status();
+                tokio::time::timeout(Duration::from_secs(2), child.wait())
+                    .await
+                    .is_ok()
+            } else {
+                false
+            };
+            #[cfg(not(unix))]
+            let exited_gracefully = false;
+
+            if !exited_gracefully {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+        }
+        #[cfg(unix)]
+        if let Some(prev) = guard.last_start_params.as_ref() {
+            if !prev.controller_addr.starts_with(r"\\.\pipe\") {
+                let _ = std::fs::remove_file(&prev.controller_addr);
+            }
         }
         guard.core_pid = None;
         guard.core_started_at = None;
     }
 }
 
+fn mihomo_log_path(cfg_path: &Path) -> PathBuf {
+    cfg_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("mihomo.log")
+}
+
+fn read_mihomo_log_tail(path: &Path) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let lines: Vec<&str> = text.lines().rev().take(8).collect();
+            let ordered: Vec<&str> = lines.into_iter().rev().collect();
+            ordered.join(" | ")
+        }
+        Err(_) => "no log output".to_string(),
+    }
+}
+
 fn spawn_mihomo_process(bin: &Path, cfg_path: &Path) -> std::io::Result<Child> {
+    let runtime_dir = cfg_path.parent().unwrap_or_else(|| Path::new("."));
+    let _ = std::fs::create_dir_all(runtime_dir);
+    let log_path = mihomo_log_path(cfg_path);
+    let (stdout_cfg, stderr_cfg) = match std::fs::File::create(&log_path) {
+        Ok(file) => match file.try_clone() {
+            Ok(err_file) => (Stdio::from(file), Stdio::from(err_file)),
+            Err(_) => (Stdio::null(), Stdio::null()),
+        },
+        Err(_) => (Stdio::null(), Stdio::null()),
+    };
+
     let mut cmd = TokioCommand::new(bin);
-    cmd.arg("-f")
+    cmd.arg("-d")
+        .arg(runtime_dir)
+        .arg("-f")
         .arg(cfg_path)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(stdout_cfg)
+        .stderr(stderr_cfg)
         .kill_on_drop(true);
     cmd.spawn()
 }

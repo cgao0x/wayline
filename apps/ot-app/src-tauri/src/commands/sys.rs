@@ -7,7 +7,8 @@ use tauri::{Manager, State};
 use uuid::Uuid;
 
 use ot_core::models::{
-    AppSettingsDto, AuditExportResultDto, AuditLogDto, SecretKind, SettingsPatch, SyncStatusDto,
+    AppSettingsDto, AuditExportResultDto, AuditLogDto, DaemonStatusDto, SecretKind, SettingsPatch,
+    SyncStatusDto,
 };
 use ot_core::{AppError, AppResult, BusEvent};
 use ot_sync::crypto::{derive_key_argon2id, KEY_LEN, SALT_LEN};
@@ -298,6 +299,246 @@ pub async fn sys_export_audit_logs(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn sys_get_daemon_status(state: State<'_, AppState>) -> AppResult<DaemonStatusDto> {
+    Ok(probe_daemon_status(&state).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sys_install_daemon(state: State<'_, AppState>) -> AppResult<DaemonStatusDto> {
+    #[cfg(target_os = "linux")]
+    {
+        let daemon_src = find_ot_daemon_binary()?;
+        let mihomo_src = crate::state::find_mihomo_binary()?;
+        let mihomo_resolved = std::fs::canonicalize(&mihomo_src).unwrap_or(mihomo_src);
+        let uid = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata("/proc/self")
+                .map(|m| m.uid())
+                .unwrap_or(1000)
+        };
+
+        let script_body = build_linux_daemon_install_script(&daemon_src, &mihomo_resolved, uid);
+        let script_path =
+            std::env::temp_dir().join(format!("opentruth-install-daemon-{}.sh", Uuid::new_v4()));
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&script_path, script_body.as_bytes()).map_err(|e| {
+                AppError::KernelError {
+                    message: format!("生成特权安装脚本失败: {e}"),
+                }
+            })?;
+            let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
+        }
+
+        let pkexec_bin = find_pkexec_binary().ok_or_else(|| AppError::KernelError {
+            message: "未检测到 pkexec 图形授权工具，请在终端执行 sudo scripts/install-ot-daemon.sh"
+                .to_string(),
+        })?;
+
+        let run_script = script_path.clone();
+        let output = tokio::task::spawn_blocking(move || {
+            std::process::Command::new(pkexec_bin)
+                .arg("/bin/sh")
+                .arg(&run_script)
+                .output()
+        })
+        .await
+        .map_err(|e| AppError::KernelError {
+            message: format!("执行特权安装任务失败: {e}"),
+        })?;
+        let _ = std::fs::remove_file(&script_path);
+
+        let output = output.map_err(|e| AppError::KernelError {
+            message: format!("拉起 pkexec 授权对话框失败: {e}"),
+        })?;
+
+        if !output.status.success() {
+            let code = output.status.code();
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            if matches!(code, Some(126 | 127))
+                || stderr.to_ascii_lowercase().contains("dismissed")
+                || stderr.to_ascii_lowercase().contains("not authorized")
+            {
+                return Err(AppError::KernelError {
+                    message: "已取消或未通过管理员授权，未能启动 ot-daemon 特权守护进程"
+                        .to_string(),
+                });
+            }
+            return Err(AppError::KernelError {
+                message: format!(
+                    "安装/启动 ot-daemon 特权守护进程失败 ({}): {}",
+                    code.map_or_else(|| "signal".to_string(), |c| c.to_string()),
+                    if stderr.is_empty() {
+                        String::from_utf8_lossy(&output.stdout).trim().to_string()
+                    } else {
+                        stderr
+                    }
+                ),
+            });
+        }
+
+        for _ in 0..20 {
+            if tokio::time::timeout(
+                std::time::Duration::from_millis(250),
+                state.daemon.core_status(),
+            )
+            .await
+            .is_ok_and(|r| r.is_ok())
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+
+        let status = probe_daemon_status(&state).await;
+        if !status.running {
+            return Err(AppError::KernelError {
+                message: format!(
+                    "ot-daemon 服务已安装，但仍未连通控制通道 {}",
+                    status.endpoint
+                ),
+            });
+        }
+        Ok(status)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = state;
+        Err(AppError::ValidationError {
+            field: "sys_install_daemon".to_string(),
+            reason: "当前系统暂不支持通过 pkexec 一键安装 ot-daemon 特权服务".to_string(),
+        })
+    }
+}
+
+async fn probe_daemon_status(state: &AppState) -> DaemonStatusDto {
+    let endpoint = ot_net::default_daemon_endpoint();
+    #[cfg(target_os = "linux")]
+    let installed = std::path::Path::new("/etc/systemd/system/ot-daemon.service").exists()
+        || std::path::Path::new("/usr/local/bin/ot-daemon").exists();
+    #[cfg(not(target_os = "linux"))]
+    let installed = false;
+
+    #[cfg(target_os = "linux")]
+    let can_auto_install = find_pkexec_binary().is_some();
+    #[cfg(not(target_os = "linux"))]
+    let can_auto_install = false;
+
+    let probe = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        state.daemon.core_status(),
+    )
+    .await;
+
+    match probe {
+        Ok(Ok(core)) => DaemonStatusDto {
+            installed: true,
+            running: true,
+            tun_iface: core.tun_iface,
+            endpoint,
+            can_auto_install,
+        },
+        _ => DaemonStatusDto {
+            installed,
+            running: false,
+            tun_iface: None,
+            endpoint,
+            can_auto_install,
+        },
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn find_pkexec_binary() -> Option<PathBuf> {
+    for candidate in ["/usr/bin/pkexec", "/bin/pkexec"] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("pkexec");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn find_ot_daemon_binary() -> AppResult<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let adjacent = dir.join("ot-daemon");
+            if adjacent.is_file() {
+                return Ok(adjacent);
+            }
+        }
+    }
+    let sys_bin = PathBuf::from("/usr/local/bin/ot-daemon");
+    if sys_bin.is_file() {
+        return Ok(sys_bin);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let dev_bin = cwd.join("target").join("release").join("ot-daemon");
+        if dev_bin.is_file() {
+            return Ok(dev_bin);
+        }
+    }
+    Err(AppError::KernelError {
+        message: "未找到 ot-daemon 二进制文件，请先编译 ot-daemon 或将 ot-daemon 放置在程序同级目录"
+            .to_string(),
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn shell_single_quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn build_linux_daemon_install_script(daemon_src: &Path, mihomo_bin: &Path, uid: u32) -> String {
+    let daemon_q = shell_single_quote(&daemon_src.to_string_lossy());
+    let mihomo_val = mihomo_bin.to_string_lossy();
+    format!(
+        "#!/bin/sh\n\
+set -eu\n\
+if [ -f /usr/local/bin/ot-daemon ] && [ {daemon_q} != '/usr/local/bin/ot-daemon' ]; then\n\
+  systemctl stop ot-daemon.service 2>/dev/null || true\n\
+fi\n\
+install -Dm755 {daemon_q} /usr/local/bin/ot-daemon\n\
+mkdir -p /etc/systemd/system /var/lib/opentruth\n\
+cat > /etc/systemd/system/ot-daemon.service <<'EOF'\n\
+[Unit]\n\
+Description=OpenTruth Privileged Network Watchdog Daemon\n\
+After=network-online.target\n\
+Wants=network-online.target\n\
+\n\
+[Service]\n\
+Type=simple\n\
+ExecStart=/usr/local/bin/ot-daemon\n\
+Restart=on-failure\n\
+RestartSec=2s\n\
+RuntimeDirectory=opentruth\n\
+RuntimeDirectoryMode=0755\n\
+StateDirectory=opentruth\n\
+Environment=OPENTRUTH_DAEMON_IPC=/run/opentruth/daemon.sock\n\
+Environment=OPENTRUTH_ALLOWED_UID={uid}\n\
+Environment=OPENTRUTH_MIHOMO_BIN={mihomo_val}\n\
+\n\
+[Install]\n\
+WantedBy=multi-user.target\n\
+EOF\n\
+systemctl daemon-reload\n\
+systemctl enable --now ot-daemon.service\n"
+    )
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn sys_reset_demo(state: State<'_, AppState>) -> AppResult<()> {
     state.stop_local_mihomo().await;
     let _ = state.daemon.core_stop(true).await;
@@ -391,4 +632,23 @@ fn sync_autostart_entry(enabled: bool) -> AppResult<()> {
 #[cfg(not(all(unix, not(target_os = "macos"))))]
 fn sync_autostart_entry(_enabled: bool) -> AppResult<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_daemon_install_script_sets_systemd_unit_and_uid() {
+        let script = build_linux_daemon_install_script(
+            Path::new("/tmp/ot-daemon"),
+            Path::new("/usr/bin/verge-mihomo"),
+            1000,
+        );
+        assert!(script.contains("RuntimeDirectory=opentruth"));
+        assert!(script.contains("RuntimeDirectoryMode=0755"));
+        assert!(script.contains("OPENTRUTH_ALLOWED_UID=1000"));
+        assert!(script.contains("OPENTRUTH_MIHOMO_BIN=/usr/bin/verge-mihomo"));
+        assert!(script.contains("systemctl enable --now ot-daemon.service"));
+    }
 }

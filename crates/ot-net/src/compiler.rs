@@ -1388,6 +1388,9 @@ pub fn compile_runtime_yaml(
     // TUN configuration
     let mut tun = serde_yaml::Mapping::new();
     tun.insert("enable".into(), tun_enabled.into());
+    if cfg!(target_os = "linux") {
+        tun.insert("device".into(), "ot-tun0".into());
+    }
     tun.insert(
         "stack".into(),
         if cfg!(target_os = "linux") {

@@ -160,6 +160,15 @@ pub struct AuditExportResultDto {
     pub count: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DaemonStatusDto {
+    pub installed: bool,
+    pub running: bool,
+    pub tun_iface: Option<String>,
+    pub endpoint: String,
+    pub can_auto_install: bool,
+}
+
 /// Input payload for append-only audit log insertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAuditLog {

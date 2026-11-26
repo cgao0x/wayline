@@ -19,6 +19,7 @@ import {
   type AuditExportResultDto,
   type AuditLogDto,
   type BenchProgressEvent,
+  type DaemonStatusDto,
   type DeployStepEvent,
   type DiagStepEvent,
   type HostKeyChallenge,
@@ -3099,10 +3100,40 @@ export async function sys_export_audit_logs(): Promise<AuditExportResultDto> {
   return { path: filename, count: logs.length };
 }
 
+let simDaemonRunning = false;
+
+export async function sys_get_daemon_status(): Promise<DaemonStatusDto> {
+  if (isTauriRuntime()) {
+    return invokeTauri<DaemonStatusDto>('sys_get_daemon_status');
+  }
+  return {
+    installed: simDaemonRunning,
+    running: simDaemonRunning,
+    tun_iface: simDaemonRunning ? 'ot-tun0' : null,
+    endpoint: '/run/opentruth/daemon.sock',
+    can_auto_install: true,
+  };
+}
+
+export async function sys_install_daemon(): Promise<DaemonStatusDto> {
+  if (isTauriRuntime()) {
+    return invokeTauri<DaemonStatusDto>('sys_install_daemon');
+  }
+  simDaemonRunning = true;
+  return {
+    installed: true,
+    running: true,
+    tun_iface: 'ot-tun0',
+    endpoint: '/run/opentruth/daemon.sock',
+    can_auto_install: true,
+  };
+}
+
 export async function sys_reset_demo(): Promise<void> {
   if (isTauriRuntime()) {
     return invokeTauri<void>('sys_reset_demo');
   }
+  simDaemonRunning = false;
   sim = createInitialSimState();
 }
 
@@ -3150,5 +3181,7 @@ export const bridge = {
   sys_trigger_sync,
   sys_get_audit_logs,
   sys_export_audit_logs,
+  sys_get_daemon_status,
+  sys_install_daemon,
   sys_reset_demo,
 };

@@ -64,6 +64,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::sys::sys_trigger_sync,
         commands::sys::sys_get_audit_logs,
         commands::sys::sys_export_audit_logs,
+        commands::sys::sys_get_daemon_status,
+        commands::sys::sys_install_daemon,
         commands::sys::sys_reset_demo,
     ])
 }
