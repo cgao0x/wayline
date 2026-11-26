@@ -224,7 +224,7 @@ export const App: React.FC = () => {
       {!isTauri && (
         <div className="preview-bar">
           <div className="preview-brand">
-            <BrandMark size={17} />
+            <BrandMark size={18} />
             <span className="preview-brand-name">OpenTruth Client</span>
             <span className="preview-brand-sub">Tauri v2 · React 19</span>
           </div>

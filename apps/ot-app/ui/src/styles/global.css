@@ -578,7 +578,7 @@ select.field-input option {
 
 .rail-brand {
   height: 48px;
-  padding: 0 12px 0 16px;
+  padding: 0 12px 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -721,10 +721,65 @@ select.field-input option {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0;
   color: var(--ink-primary);
+}
+
+.rail-brand-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rail-brand-name {
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.rail-version {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0;
+  background: var(--version-bg);
+  border: 1px solid var(--version-border);
+  color: var(--version-ink);
+  white-space: nowrap;
+}
+
+.rail-brand-collapsed-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+
+[data-os="macos"] .rail-brand-text {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+[data-os="macos"] .rail-brand-name {
+  font-size: 13px;
+  line-height: 1.15;
+}
+
+[data-os="macos"] .rail-version {
+  font-size: 9.5px;
+  line-height: 1.2;
+  padding: 0;
+  border: none;
+  background: transparent;
 }
 
 .rail-scroll {
@@ -3363,6 +3418,25 @@ select.field-input {
 
   .nav-rail.collapsed {
     width: 56px;
+  }
+
+  .rail-brand-text {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+
+  .rail-brand-name {
+    font-size: 13px;
+    line-height: 1.15;
+  }
+
+  .rail-version {
+    font-size: 9.5px;
+    line-height: 1.2;
+    padding: 0;
+    border: none;
+    background: transparent;
   }
 
   .workspace-header {

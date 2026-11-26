@@ -65,6 +65,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const setDiagOpen = useAppStore((s) => s.setDiagOpen);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const { t } = useI18n();
+  const appVersionLabel = `v${__APP_VERSION__}`;
 
   const aiPanelRef = useRef<PanelImperativeHandle | null>(null);
   const syncingPanelRef = useRef(false);
@@ -271,7 +272,22 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         <aside className={`nav-rail${sidebarCollapsed ? ' collapsed' : ''}`}>
           <div className="rail-brand" data-tauri-drag-region>
             {sidebarCollapsed ? (
-              <BrandMark size={20} />
+              <Tooltip.Root>
+                <Tooltip.Trigger asChild>
+                  <span
+                    className="rail-brand-collapsed-trigger"
+                    title={`OpenTruth ${appVersionLabel}`}
+                  >
+                    <BrandMark size={22} />
+                  </span>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                    OpenTruth {appVersionLabel}
+                    <Tooltip.Arrow className="radix-tooltip-arrow" />
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
             ) : (
               <>
                 <div className="rail-brand-left" data-tauri-drag-region>
@@ -296,8 +312,11 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     />
                   </div>
                   <div className="rail-wordmark">
-                    <BrandMark size={16} />
-                    <span>OpenTruth</span>
+                    <BrandMark size={20} />
+                    <div className="rail-brand-text">
+                      <span className="rail-brand-name">OpenTruth</span>
+                      <span className="rail-version mono">{appVersionLabel}</span>
+                    </div>
                   </div>
                 </div>
                 <Tooltip.Root>
