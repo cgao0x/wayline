@@ -1,0 +1,226 @@
+name: Wayline Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.1.0)'
+        required: false
+        default: 'v0.1.0'
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  MIHOMO_VERSION: v1.19.34
+
+jobs:
+  prepare-release:
+    name: Prepare Draft Release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.resolve.outputs.tag }}"
+          if ! gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              -R "${{ github.repository }}" \
+              --draft \
+              --title "Wayline $TAG" \
+              --notes $'Cross-platform desktop installers for **Wayline** with bundled `mihomo` ('"$MIHOMO_VERSION"$') and `wl-daemon`.\n\n### Downloads\n- **Windows (x64)**: `Wayline_*_x64-setup.exe` (NSIS installer)\n- **Linux (x86_64)**: `Wayline_*_amd64.deb` (Debian/Ubuntu package)\n- **macOS (Apple Silicon)**: `Wayline_*_aarch64.dmg`\n- **macOS (Intel)**: `Wayline_*_x64.dmg`'
+          fi
+
+  build:
+    name: Package ${{ matrix.label }}
+    needs: prepare-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows (.exe)
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            mihomo_asset: mihomo-windows-amd64-v1.19.34.zip
+            is_zip: true
+            ext: '.exe'
+            target_flag: ''
+          - label: Linux (.deb)
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundle: deb
+            mihomo_asset: mihomo-linux-amd64-v1.19.34.gz
+            is_zip: false
+            ext: ''
+            target_flag: ''
+          - label: macOS Apple Silicon (.dmg)
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundle: dmg
+            mihomo_asset: mihomo-darwin-arm64-v1.19.34.gz
+            is_zip: false
+            ext: ''
+            target_flag: '--target aarch64-apple-darwin'
+          - label: macOS Intel (.dmg)
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bundle: dmg
+            mihomo_asset: mihomo-darwin-amd64-v1.19.34.gz
+            is_zip: false
+            ext: ''
+            target_flag: '--target x86_64-apple-darwin'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust stable (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux WebKitGTK & bundler dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            libssl-dev \
+            build-essential \
+            dpkg \
+            curl \
+            gzip
+
+      - name: Install frontend dependencies
+        working-directory: apps/wl-app/ui
+        run: bun install --frozen-lockfile || bun install
+
+      - name: Install Tauri CLI v2
+        run: npm install -g @tauri-apps/cli@2
+
+      - name: Build wl-daemon sidecar
+        run: cargo build --release -p wl-daemon ${{ matrix.target_flag }}
+
+      - name: Stage sidecar binaries (Windows)
+        if: matrix.is_zip
+        shell: pwsh
+        run: |
+          $binDir = "apps/wl-app/src-tauri/binaries"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          Copy-Item "target/release/wl-daemon.exe" "$binDir/wl-daemon-${{ matrix.target }}.exe" -Force
+
+          $zipPath = "$env:TEMP/${{ matrix.mihomo_asset }}"
+          $extractDir = "$env:TEMP/mihomo-extract"
+          Invoke-WebRequest -Uri "https://github.com/MetaCubeX/mihomo/releases/download/$env:MIHOMO_VERSION/${{ matrix.mihomo_asset }}" -OutFile $zipPath
+          if (Test-Path $extractDir) { Remove-Item $extractDir -Recurse -Force }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $mihomoExe = Get-ChildItem -Path $extractDir -Filter "*.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $mihomoExe) { throw "Failed to locate extracted mihomo.exe" }
+          Copy-Item $mihomoExe "$binDir/mihomo-${{ matrix.target }}.exe" -Force
+
+      - name: Stage sidecar binaries (Unix)
+        if: ${{ !matrix.is_zip }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN_DIR="apps/wl-app/src-tauri/binaries"
+          mkdir -p "$BIN_DIR"
+
+          if [ -n "${{ matrix.target_flag }}" ]; then
+            DAEMON_SRC="target/${{ matrix.target }}/release/wl-daemon"
+          else
+            DAEMON_SRC="target/release/wl-daemon"
+          fi
+          cp "$DAEMON_SRC" "$BIN_DIR/wl-daemon-${{ matrix.target }}"
+          chmod +x "$BIN_DIR/wl-daemon-${{ matrix.target }}"
+
+          GZ_PATH="/tmp/${{ matrix.mihomo_asset }}"
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${{ matrix.mihomo_asset }}" -o "$GZ_PATH"
+          gzip -dc "$GZ_PATH" > "$BIN_DIR/mihomo-${{ matrix.target }}"
+          chmod +x "$BIN_DIR/mihomo-${{ matrix.target }}"
+
+      - name: Build Tauri release bundle (${{ matrix.bundle }})
+        working-directory: apps/wl-app/src-tauri
+        run: tauri build --config tauri.release.conf.json --bundles ${{ matrix.bundle }} ${{ matrix.target_flag }}
+
+      - name: Upload installer asset to GitHub Release (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ needs.prepare-release.outputs.tag }}"
+          $files = Get-ChildItem -Path "target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -ExpandProperty FullName
+          if (-not $files) { throw "No NSIS setup .exe produced" }
+          gh release upload "$tag" $files -R "${{ github.repository }}" --clobber
+
+      - name: Upload installer asset to GitHub Release (Linux)
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare-release.outputs.tag }}"
+          mapfile -t FILES < <(find target/release/bundle/deb -maxdepth 1 -type f -name '*.deb')
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No .deb bundle produced" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${FILES[@]}" -R "${{ github.repository }}" --clobber
+
+      - name: Upload installer asset to GitHub Release (macOS)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare-release.outputs.tag }}"
+          mapfile -t FILES < <(find "target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg')
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No .dmg bundle produced" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${FILES[@]}" -R "${{ github.repository }}" --clobber
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.prepare-release.outputs.tag }}"
+          gh release edit "$TAG" -R "${{ github.repository }}" --draft=false --latest

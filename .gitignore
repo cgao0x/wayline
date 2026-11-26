@@ -2,6 +2,7 @@
 **/target/
 **/node_modules/
 apps/wl-app/ui/dist/
+apps/wl-app/src-tauri/binaries/
 
 *.db
 *.db-wal

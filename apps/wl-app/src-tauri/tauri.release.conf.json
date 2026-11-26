@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/mihomo",
+      "binaries/wl-daemon"
+    ]
+  }
+}
