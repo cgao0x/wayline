@@ -194,6 +194,7 @@ impl SyncManager {
         if remote.settings.updated_at > local_settings.updated_at {
             db.update_settings(SettingsPatch {
                 theme: Some(remote.settings.theme),
+                language: Some(remote.settings.language),
                 routing_mode: Some(remote.settings.routing_mode),
                 active_route_id: Some(remote.settings.active_route_id.clone()),
                 ai_model: Some(remote.settings.ai_model.clone()),

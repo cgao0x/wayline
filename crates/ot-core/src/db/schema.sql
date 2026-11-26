@@ -4,6 +4,7 @@
 CREATE TABLE IF NOT EXISTS app_settings (
     id                  INTEGER PRIMARY KEY CHECK (id = 1),
     theme               TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),
+    language            TEXT NOT NULL DEFAULT 'system' CHECK (language IN ('system', 'zh_cn', 'en_us')),
     routing_mode        TEXT NOT NULL DEFAULT 'smart_split' CHECK (routing_mode IN ('smart_split', 'ai_dedicated', 'streaming', 'global_proxy')),
     active_route_id     TEXT,
     ai_model            TEXT NOT NULL DEFAULT 'Gemini 2.5 Pro',

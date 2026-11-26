@@ -8,10 +8,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AiExecutionPlanDto, AiMessageDto, AiSessionDto, AppSettingsDto, ApprovalDecision, AuditLogDto,
-    HostScope, KnownHostEntry, ManagedServiceStatus, NewAuditLog, PlanStatus, RouteNode,
-    RouteRecord, RouteSource, RoutingMode, RuleKind, ServerCredentialMeta, ServerOverview,
-    ServerRecord, SettingsPatch, SshAuthMethod, SubscriptionInfo, SubscriptionRecord,
-    SyncDeviceDto, SyncTombstone, ThemeMode, TrafficPolicy, TrafficRuleDto,
+    HostScope, KnownHostEntry, LanguageMode, ManagedServiceStatus, NewAuditLog, PlanStatus,
+    RouteNode, RouteRecord, RouteSource, RoutingMode, RuleKind, ServerCredentialMeta,
+    ServerOverview, ServerRecord, SettingsPatch, SshAuthMethod, SubscriptionInfo,
+    SubscriptionRecord, SyncDeviceDto, SyncTombstone, ThemeMode, TrafficPolicy, TrafficRuleDto,
 };
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
@@ -93,6 +93,12 @@ impl Database {
                 [],
             )?;
         }
+        if !settings_cols.contains("language") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN language TEXT NOT NULL DEFAULT 'system'",
+                [],
+            )?;
+        }
 
         let server_cols = Self::table_columns(conn, "servers")?;
         let server_migrations = [
@@ -141,10 +147,10 @@ impl Database {
         if settings_exists == 0 {
             conn.execute(
                 "INSERT INTO app_settings (
-                    id, theme, routing_mode, active_route_id, ai_model,
+                    id, theme, language, routing_mode, active_route_id, ai_model,
                     require_approval, readonly_auto, tun_mode, auto_failover,
                     keepalive_on_exit, auto_launch, sidecar_width, sync_endpoint, updated_at
-                ) VALUES (1, 'system', 'smart_split', NULL, 'Gemini 2.5 Pro', 1, 1, 0, 1, 0, 0, 356, NULL, ?1)",
+                ) VALUES (1, 'system', 'system', 'smart_split', NULL, 'Gemini 2.5 Pro', 1, 1, 0, 1, 0, 0, 356, NULL, ?1)",
                 params![now],
             )?;
         }
@@ -262,29 +268,31 @@ impl Database {
     pub fn get_settings(&self) -> AppResult<AppSettingsDto> {
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT theme, routing_mode, active_route_id, ai_model, require_approval,
+            "SELECT theme, language, routing_mode, active_route_id, ai_model, require_approval,
                     readonly_auto, tun_mode, auto_failover, keepalive_on_exit,
                     auto_launch, sidecar_width, sync_endpoint, updated_at
              FROM app_settings WHERE id = 1",
             [],
             |row| {
                 let theme_str: String = row.get(0)?;
-                let mode_str: String = row.get(1)?;
+                let lang_str: String = row.get(1)?;
+                let mode_str: String = row.get(2)?;
                 Ok(AppSettingsDto {
                     theme: ThemeMode::from_db_str(&theme_str).unwrap_or(ThemeMode::System),
+                    language: LanguageMode::from_db_str(&lang_str).unwrap_or(LanguageMode::System),
                     routing_mode: RoutingMode::from_db_str(&mode_str)
                         .unwrap_or(RoutingMode::SmartSplit),
-                    active_route_id: row.get(2)?,
-                    ai_model: row.get(3)?,
-                    require_approval: row.get::<_, i64>(4)? != 0,
-                    readonly_auto: row.get::<_, i64>(5)? != 0,
-                    tun_mode: row.get::<_, i64>(6)? != 0,
-                    auto_failover: row.get::<_, i64>(7)? != 0,
-                    keepalive_on_exit: row.get::<_, i64>(8)? != 0,
-                    auto_launch: row.get::<_, i64>(9)? != 0,
-                    sidecar_width: row.get::<_, u16>(10)?,
-                    sync_endpoint: row.get(11)?,
-                    updated_at: row.get(12)?,
+                    active_route_id: row.get(3)?,
+                    ai_model: row.get(4)?,
+                    require_approval: row.get::<_, i64>(5)? != 0,
+                    readonly_auto: row.get::<_, i64>(6)? != 0,
+                    tun_mode: row.get::<_, i64>(7)? != 0,
+                    auto_failover: row.get::<_, i64>(8)? != 0,
+                    keepalive_on_exit: row.get::<_, i64>(9)? != 0,
+                    auto_launch: row.get::<_, i64>(10)? != 0,
+                    sidecar_width: row.get::<_, u16>(11)?,
+                    sync_endpoint: row.get(12)?,
+                    updated_at: row.get(13)?,
                 })
             },
         )
@@ -295,6 +303,9 @@ impl Database {
         let mut current = self.get_settings()?;
         if let Some(v) = patch.theme {
             current.theme = v;
+        }
+        if let Some(v) = patch.language {
+            current.language = v;
         }
         if let Some(v) = patch.routing_mode {
             current.routing_mode = v;
@@ -343,21 +354,23 @@ impl Database {
         conn.execute(
             "UPDATE app_settings SET
                 theme = ?1,
-                routing_mode = ?2,
-                active_route_id = ?3,
-                ai_model = ?4,
-                require_approval = ?5,
-                readonly_auto = ?6,
-                tun_mode = ?7,
-                auto_failover = ?8,
-                keepalive_on_exit = ?9,
-                auto_launch = ?10,
-                sidecar_width = ?11,
-                sync_endpoint = ?12,
-                updated_at = ?13
+                language = ?2,
+                routing_mode = ?3,
+                active_route_id = ?4,
+                ai_model = ?5,
+                require_approval = ?6,
+                readonly_auto = ?7,
+                tun_mode = ?8,
+                auto_failover = ?9,
+                keepalive_on_exit = ?10,
+                auto_launch = ?11,
+                sidecar_width = ?12,
+                sync_endpoint = ?13,
+                updated_at = ?14
              WHERE id = 1",
             params![
                 current.theme.as_db_str(),
+                current.language.as_db_str(),
                 current.routing_mode.as_db_str(),
                 current.active_route_id,
                 current.ai_model,
@@ -1869,16 +1882,19 @@ mod tests {
         let db = Database::init_connection(conn).unwrap();
         let settings = db.get_settings().unwrap();
         assert_eq!(settings.theme, ThemeMode::Dark);
+        assert_eq!(settings.language, LanguageMode::System);
         assert_eq!(settings.ai_model, "Claude 4");
         assert!(!settings.keepalive_on_exit);
 
         let updated = db
             .update_settings(SettingsPatch {
                 keepalive_on_exit: Some(true),
+                language: Some(LanguageMode::EnUs),
                 ..Default::default()
             })
             .unwrap();
         assert!(updated.keepalive_on_exit);
+        assert_eq!(updated.language, LanguageMode::EnUs);
 
         let servers = db.list_servers().unwrap();
         assert_eq!(servers.len(), 1);

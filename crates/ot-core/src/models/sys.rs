@@ -31,9 +31,39 @@ impl ThemeMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageMode {
+    #[default]
+    System,
+    ZhCn,
+    EnUs,
+}
+
+impl LanguageMode {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::ZhCn => "zh_cn",
+            Self::EnUs => "en_us",
+        }
+    }
+
+    pub fn from_db_str(s: &str) -> Option<Self> {
+        match s {
+            "system" => Some(Self::System),
+            "zh_cn" | "zh-CN" | "zh" => Some(Self::ZhCn),
+            "en_us" | "en-US" | "en" => Some(Self::EnUs),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AppSettingsDto {
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub language: LanguageMode,
     pub routing_mode: RoutingMode,
     pub active_route_id: Option<String>,
     pub ai_model: String,
@@ -52,6 +82,7 @@ pub struct AppSettingsDto {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct SettingsPatch {
     pub theme: Option<ThemeMode>,
+    pub language: Option<LanguageMode>,
     pub routing_mode: Option<RoutingMode>,
     pub active_route_id: Option<Option<String>>,
     pub ai_model: Option<String>,
