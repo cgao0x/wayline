@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod desktop_integration;
 pub mod single_instance;
 pub mod state;
 
@@ -194,6 +195,7 @@ pub fn run() {
             });
 
             setup_system_tray(app, quit_setup, cleanup_setup)?;
+            desktop_integration::ensure_linux_desktop_integration();
             let auto_connect = settings.auto_launch
                 && !app_state
                     .db
@@ -228,6 +230,9 @@ pub fn run() {
             }
 
             if let Some(win) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    let _ = win.set_icon(icon);
+                }
                 let _ = win.show();
                 let _ = win.set_focus();
             }

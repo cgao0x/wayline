@@ -370,8 +370,12 @@ fn sync_autostart_entry(enabled: bool) -> AppResult<()> {
             .ok()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| "opentruth".to_string());
+        let icon = crate::desktop_integration::installed_icon_path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| crate::desktop_integration::APP_ID.to_string());
+        let app_id = crate::desktop_integration::APP_ID;
         let content = format!(
-            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=OpenTruth\nComment=OpenTruth Secure Network & AI Ops Client\nExec=\"{exe}\"\nTerminal=false\nCategories=Network;Utility;\nX-GNOME-Autostart-enabled=true\n"
+            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=OpenTruth\nComment=OpenTruth Secure Network & AI Ops Client\nExec=\"{exe}\"\nIcon={icon}\nTerminal=false\nCategories=Network;System;Utility;\nStartupNotify=true\nStartupWMClass={app_id}\nX-GNOME-Autostart-enabled=true\n"
         );
         std::fs::write(&desktop_path, content).map_err(|e| AppError::StorageError {
             message: format!("写入 {} 失败: {e}", desktop_path.display()),

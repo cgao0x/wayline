@@ -10,6 +10,7 @@
     "frontendDist": "../ui/dist"
   },
   "app": {
+    "enableGTKAppId": true,
     "withGlobalTauri": false,
     "windows": [
       {
