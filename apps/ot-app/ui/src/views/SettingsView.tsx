@@ -23,6 +23,7 @@ import {
   type ApprovalDecision,
   type LanguagePreference,
   type RiskLevel,
+  type TelemetryRefreshIntervalSec,
   type ThemePreference,
 } from '@/types/ipc';
 import '@/styles/views.css';
@@ -193,6 +194,17 @@ const LANGUAGE_OPTIONS: Array<{
   { id: 'en_us', labelKey: 'settings.lang.en_us' },
 ];
 
+const TELEMETRY_INTERVAL_OPTIONS: Array<{
+  sec: TelemetryRefreshIntervalSec;
+  label: string;
+}> = [
+  { sec: 15, label: '15s' },
+  { sec: 30, label: '30s' },
+  { sec: 60, label: '60s' },
+  { sec: 300, label: '5min' },
+  { sec: 900, label: '15min' },
+];
+
 export const SettingsView: React.FC = () => {
   const os = useAppStore((s) => s.os);
   const themePreference = useAppStore((s) => s.themePreference);
@@ -354,6 +366,9 @@ export const SettingsView: React.FC = () => {
     detectSystemLocale() === 'zh_cn'
       ? t('settings.lang.zh_cn')
       : t('settings.lang.en_us');
+  const telemetryAutoRefresh = settings?.telemetry_auto_refresh ?? false;
+  const telemetryIntervalSec: TelemetryRefreshIntervalSec =
+    settings?.telemetry_refresh_interval_secs ?? 60;
 
   return (
     <div className="settings-wrap">
@@ -478,6 +493,64 @@ export const SettingsView: React.FC = () => {
               </span>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Server Telemetry Auto-Refresh */}
+      <section className="settings-section" data-testid="telemetry-refresh-section">
+        <div className="settings-section-head">
+          <span>{t('settings.secTelemetry')}</span>
+        </div>
+        <div className="settings-card">
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">
+                <span>{t('settings.telemetryAutoTitle')}</span>
+                <InfoHint text={t('settings.telemetryAutoSub')} />
+              </div>
+            </div>
+            <Switch.Root
+              className="radix-switch-root"
+              checked={telemetryAutoRefresh}
+              onCheckedChange={(checked) =>
+                void updateSettings({ telemetry_auto_refresh: checked })
+              }
+              aria-label={t('settings.telemetryAutoTitle')}
+            >
+              <Switch.Thumb className="radix-switch-thumb" />
+            </Switch.Root>
+          </div>
+
+          {telemetryAutoRefresh && (
+            <div className="setting-row">
+              <div>
+                <div className="setting-title">
+                  <span>{t('settings.telemetryIntervalTitle')}</span>
+                  <InfoHint text={t('settings.telemetryIntervalSub')} />
+                </div>
+              </div>
+              <div
+                className="seg-control"
+                role="radiogroup"
+                aria-label={t('settings.telemetryIntervalTitle')}
+              >
+                {TELEMETRY_INTERVAL_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.sec}
+                    type="button"
+                    role="radio"
+                    aria-checked={telemetryIntervalSec === opt.sec}
+                    className={`seg-btn mono${telemetryIntervalSec === opt.sec ? ' active' : ''}`}
+                    onClick={() =>
+                      void updateSettings({ telemetry_refresh_interval_secs: opt.sec })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

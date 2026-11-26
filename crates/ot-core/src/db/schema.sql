@@ -14,9 +14,11 @@ CREATE TABLE IF NOT EXISTS app_settings (
     auto_failover       INTEGER NOT NULL DEFAULT 1 CHECK (auto_failover IN (0, 1)),
     keepalive_on_exit   INTEGER NOT NULL DEFAULT 0 CHECK (keepalive_on_exit IN (0, 1)),
     auto_launch         INTEGER NOT NULL DEFAULT 1 CHECK (auto_launch IN (0, 1)),
-    sidecar_width       INTEGER NOT NULL DEFAULT 356 CHECK (sidecar_width BETWEEN 280 AND 520),
-    sync_endpoint       TEXT,
-    updated_at          INTEGER NOT NULL
+    sidecar_width                   INTEGER NOT NULL DEFAULT 356 CHECK (sidecar_width BETWEEN 280 AND 520),
+    sync_endpoint                   TEXT,
+    telemetry_auto_refresh          INTEGER NOT NULL DEFAULT 0 CHECK (telemetry_auto_refresh IN (0, 1)),
+    telemetry_refresh_interval_secs INTEGER NOT NULL DEFAULT 60 CHECK (telemetry_refresh_interval_secs IN (15, 30, 60, 300, 900)),
+    updated_at                      INTEGER NOT NULL
 );
 
 -- 2. 订阅源表（原始订阅 URL 若含 token，可选择仅存脱敏展示并把完整 URL 放入 Keyring）

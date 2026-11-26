@@ -206,6 +206,8 @@ impl SyncManager {
                 auto_launch: Some(remote.settings.auto_launch),
                 sidecar_width: Some(remote.settings.sidecar_width),
                 sync_endpoint: Some(remote.settings.sync_endpoint.clone()),
+                telemetry_auto_refresh: Some(remote.settings.telemetry_auto_refresh),
+                telemetry_refresh_interval_secs: Some(remote.settings.telemetry_refresh_interval_secs),
             })?;
             applied_count += 1;
         }

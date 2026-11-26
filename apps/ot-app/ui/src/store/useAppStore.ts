@@ -76,6 +76,7 @@ import {
 } from '@/i18n';
 
 const DELETED_SESSIONS_KEY = 'opentruth:deleted_ai_sessions';
+let telemetryAutoRefreshInFlight = false;
 
 function loadDeletedSessionIds(): Set<string> {
   if (typeof localStorage === 'undefined') return new Set();
@@ -419,6 +420,7 @@ export interface AppStoreState {
   updateServer: (params: UpdateServerParams) => Promise<ServerOverview>;
   removeServer: (serverId: string) => Promise<void>;
   refreshServerTelemetry: (serverId: string) => Promise<void>;
+  refreshAllServersTelemetrySilent: () => Promise<void>;
   reloadServerService: (serverId: string, serviceName: string) => Promise<void>;
 
   // Actions — Traffic & Diagnostics
@@ -968,6 +970,40 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     } catch (err) {
       set({ refreshingServerId: null });
       get().pushToast(extractErrorMessage(err), 'err');
+    }
+  },
+
+  refreshAllServersTelemetrySilent: async () => {
+    if (
+      telemetryAutoRefreshInFlight ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    ) {
+      return;
+    }
+    const serverIds = get().servers.map((srv) => srv.id);
+    if (serverIds.length === 0) return;
+
+    telemetryAutoRefreshInFlight = true;
+    try {
+      for (let i = 0; i < serverIds.length; i += 3) {
+        const batch = serverIds.slice(i, i + 3);
+        const results = await Promise.allSettled(
+          batch.map((id) => bridge.ssh_refresh_telemetry(id))
+        );
+        const updatedMap = new Map<string, ServerOverview>();
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
+            updatedMap.set(batch[idx], res.value);
+          }
+        });
+        if (updatedMap.size > 0) {
+          set((s) => ({
+            servers: s.servers.map((srv) => updatedMap.get(srv.id) ?? srv),
+          }));
+        }
+      }
+    } finally {
+      telemetryAutoRefreshInFlight = false;
     }
   },
 

@@ -30,11 +30,21 @@ export const App: React.FC = () => {
   const trafficPaused = useAppStore((s) => s.trafficPaused);
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
   const activeModal = useAppStore((s) => s.activeModal);
+  const initialized = useAppStore((s) => s.initialized);
+  const telemetryAutoRefresh = useAppStore(
+    (s) => s.settings?.telemetry_auto_refresh ?? false
+  );
+  const telemetryIntervalSec = useAppStore(
+    (s) => s.settings?.telemetry_refresh_interval_secs ?? 60
+  );
 
   const bootstrap = useAppStore((s) => s.bootstrap);
   const initEventListeners = useAppStore((s) => s.initEventListeners);
   const startTrafficSubscription = useAppStore(
     (s) => s.startTrafficSubscription
+  );
+  const refreshAllServersTelemetrySilent = useAppStore(
+    (s) => s.refreshAllServersTelemetrySilent
   );
   const syncSystemTheme = useAppStore((s) => s.syncSystemTheme);
   const syncSystemLanguage = useAppStore((s) => s.syncSystemLanguage);
@@ -156,6 +166,15 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [trafficPaused]);
+
+  useEffect(() => {
+    if (!initialized || !telemetryAutoRefresh) return;
+    const intervalMs = Math.max(15, telemetryIntervalSec || 60) * 1000;
+    const timer = window.setInterval(() => {
+      void refreshAllServersTelemetrySilent();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [initialized, telemetryAutoRefresh, telemetryIntervalSec, refreshAllServersTelemetrySilent]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

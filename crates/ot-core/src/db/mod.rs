@@ -12,6 +12,7 @@ use crate::models::{
     RouteNode, RouteRecord, RouteSource, RoutingMode, RuleKind, ServerCredentialMeta,
     ServerOverview, ServerRecord, SettingsPatch, SshAuthMethod, SubscriptionInfo,
     SubscriptionRecord, SyncDeviceDto, SyncTombstone, ThemeMode, TrafficPolicy, TrafficRuleDto,
+    ALLOWED_TELEMETRY_REFRESH_INTERVALS_SECS,
 };
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
@@ -99,6 +100,18 @@ impl Database {
                 [],
             )?;
         }
+        if !settings_cols.contains("telemetry_auto_refresh") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN telemetry_auto_refresh INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !settings_cols.contains("telemetry_refresh_interval_secs") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN telemetry_refresh_interval_secs INTEGER NOT NULL DEFAULT 60",
+                [],
+            )?;
+        }
 
         let server_cols = Self::table_columns(conn, "servers")?;
         let server_migrations = [
@@ -149,8 +162,9 @@ impl Database {
                 "INSERT INTO app_settings (
                     id, theme, language, routing_mode, active_route_id, ai_model,
                     require_approval, readonly_auto, tun_mode, auto_failover,
-                    keepalive_on_exit, auto_launch, sidecar_width, sync_endpoint, updated_at
-                ) VALUES (1, 'system', 'system', 'smart_split', NULL, 'Gemini 2.5 Pro', 1, 1, 0, 1, 0, 0, 356, NULL, ?1)",
+                    keepalive_on_exit, auto_launch, sidecar_width, sync_endpoint,
+                    telemetry_auto_refresh, telemetry_refresh_interval_secs, updated_at
+                ) VALUES (1, 'system', 'system', 'smart_split', NULL, 'Gemini 2.5 Pro', 1, 1, 0, 1, 0, 0, 356, NULL, 0, 60, ?1)",
                 params![now],
             )?;
         }
@@ -270,13 +284,21 @@ impl Database {
         conn.query_row(
             "SELECT theme, language, routing_mode, active_route_id, ai_model, require_approval,
                     readonly_auto, tun_mode, auto_failover, keepalive_on_exit,
-                    auto_launch, sidecar_width, sync_endpoint, updated_at
+                    auto_launch, sidecar_width, sync_endpoint,
+                    telemetry_auto_refresh, telemetry_refresh_interval_secs, updated_at
              FROM app_settings WHERE id = 1",
             [],
             |row| {
                 let theme_str: String = row.get(0)?;
                 let lang_str: String = row.get(1)?;
                 let mode_str: String = row.get(2)?;
+                let raw_interval: u32 = row.get(14)?;
+                let interval_secs = if ALLOWED_TELEMETRY_REFRESH_INTERVALS_SECS.contains(&raw_interval)
+                {
+                    raw_interval
+                } else {
+                    60
+                };
                 Ok(AppSettingsDto {
                     theme: ThemeMode::from_db_str(&theme_str).unwrap_or(ThemeMode::System),
                     language: LanguageMode::from_db_str(&lang_str).unwrap_or(LanguageMode::System),
@@ -292,7 +314,9 @@ impl Database {
                     auto_launch: row.get::<_, i64>(10)? != 0,
                     sidecar_width: row.get::<_, u16>(11)?,
                     sync_endpoint: row.get(12)?,
-                    updated_at: row.get(13)?,
+                    telemetry_auto_refresh: row.get::<_, i64>(13)? != 0,
+                    telemetry_refresh_interval_secs: interval_secs,
+                    updated_at: row.get(15)?,
                 })
             },
         )
@@ -346,6 +370,18 @@ impl Database {
         if let Some(v) = patch.sync_endpoint {
             current.sync_endpoint = v;
         }
+        if let Some(v) = patch.telemetry_auto_refresh {
+            current.telemetry_auto_refresh = v;
+        }
+        if let Some(v) = patch.telemetry_refresh_interval_secs {
+            if !ALLOWED_TELEMETRY_REFRESH_INTERVALS_SECS.contains(&v) {
+                return Err(AppError::ValidationError {
+                    field: "telemetry_refresh_interval_secs".to_string(),
+                    reason: "must be one of 15, 30, 60, 300, 900".to_string(),
+                });
+            }
+            current.telemetry_refresh_interval_secs = v;
+        }
 
         let now = Self::now_ts();
         current.updated_at = now;
@@ -366,7 +402,9 @@ impl Database {
                 auto_launch = ?11,
                 sidecar_width = ?12,
                 sync_endpoint = ?13,
-                updated_at = ?14
+                telemetry_auto_refresh = ?14,
+                telemetry_refresh_interval_secs = ?15,
+                updated_at = ?16
              WHERE id = 1",
             params![
                 current.theme.as_db_str(),
@@ -382,6 +420,8 @@ impl Database {
                 i32::from(current.auto_launch),
                 current.sidecar_width,
                 current.sync_endpoint,
+                i32::from(current.telemetry_auto_refresh),
+                current.telemetry_refresh_interval_secs,
                 current.updated_at,
             ],
         )?;
@@ -1885,16 +1925,28 @@ mod tests {
         assert_eq!(settings.language, LanguageMode::System);
         assert_eq!(settings.ai_model, "Claude 4");
         assert!(!settings.keepalive_on_exit);
+        assert!(!settings.telemetry_auto_refresh);
+        assert_eq!(settings.telemetry_refresh_interval_secs, 60);
 
         let updated = db
             .update_settings(SettingsPatch {
                 keepalive_on_exit: Some(true),
                 language: Some(LanguageMode::EnUs),
+                telemetry_auto_refresh: Some(true),
+                telemetry_refresh_interval_secs: Some(300),
                 ..Default::default()
             })
             .unwrap();
         assert!(updated.keepalive_on_exit);
         assert_eq!(updated.language, LanguageMode::EnUs);
+        assert!(updated.telemetry_auto_refresh);
+        assert_eq!(updated.telemetry_refresh_interval_secs, 300);
+
+        let invalid = db.update_settings(SettingsPatch {
+            telemetry_refresh_interval_secs: Some(45),
+            ..Default::default()
+        });
+        assert!(matches!(invalid, Err(AppError::ValidationError { .. })));
 
         let servers = db.list_servers().unwrap();
         assert_eq!(servers.len(), 1);

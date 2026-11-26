@@ -884,6 +884,8 @@ function createInitialSimState(): SimState {
       auto_launch: true,
       sidecar_width: 356,
       sync_endpoint: 'https://sync.opentruth.internal/v1',
+      telemetry_auto_refresh: false,
+      telemetry_refresh_interval_secs: 60,
       configured_secrets: {
         'ai_key:gemini': true,
       },

@@ -59,6 +59,12 @@ impl LanguageMode {
     }
 }
 
+pub const ALLOWED_TELEMETRY_REFRESH_INTERVALS_SECS: [u32; 5] = [15, 30, 60, 300, 900];
+
+fn default_telemetry_refresh_interval_secs() -> u32 {
+    60
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AppSettingsDto {
     pub theme: ThemeMode,
@@ -76,6 +82,10 @@ pub struct AppSettingsDto {
     pub auto_launch: bool,
     pub sidecar_width: u16,
     pub sync_endpoint: Option<String>,
+    #[serde(default)]
+    pub telemetry_auto_refresh: bool,
+    #[serde(default = "default_telemetry_refresh_interval_secs")]
+    pub telemetry_refresh_interval_secs: u32,
     pub updated_at: i64,
 }
 
@@ -94,6 +104,8 @@ pub struct SettingsPatch {
     pub auto_launch: Option<bool>,
     pub sidecar_width: Option<u16>,
     pub sync_endpoint: Option<Option<String>>,
+    pub telemetry_auto_refresh: Option<bool>,
+    pub telemetry_refresh_interval_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

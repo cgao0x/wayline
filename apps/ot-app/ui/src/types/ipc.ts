@@ -9,6 +9,7 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export type LanguagePreference = 'system' | 'zh_cn' | 'en_us';
 export type ResolvedLocale = 'zh_cn' | 'en_us';
 export type ActiveView = 'routes' | 'servers' | 'traffic' | 'settings';
+export type TelemetryRefreshIntervalSec = 15 | 30 | 60 | 300 | 900;
 
 // -----------------------------------------------------------------------------
 // 1.1 Unified Error Model (ot-core/src/error.rs)
@@ -450,6 +451,8 @@ export interface AppSettingsDto {
   auto_launch: boolean;
   sidecar_width: number;
   sync_endpoint: string | null;
+  telemetry_auto_refresh?: boolean;
+  telemetry_refresh_interval_secs?: TelemetryRefreshIntervalSec;
   configured_secrets?: Record<string, boolean>;
   sync_status?: SyncStatusDto;
   updated_at: number;
@@ -471,6 +474,8 @@ export type SettingsPatch = Partial<
     | 'auto_launch'
     | 'sidecar_width'
     | 'sync_endpoint'
+    | 'telemetry_auto_refresh'
+    | 'telemetry_refresh_interval_secs'
   >
 >;
 
