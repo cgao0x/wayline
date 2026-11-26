@@ -3280,10 +3280,11 @@ select.field-input {
   color: var(--ink-muted);
 }
 
-/* Toast Notifications (Main: Top-Center below header; AI: Centered inside AI Sidecar) */
+/* Toast Notifications (Main: Top-Center in titlebar; AI: Top-Center in Sidecar header) */
 .toast-host {
   position: absolute;
   z-index: 60;
+  width: max-content;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3303,7 +3304,8 @@ select.field-input {
   max-width: calc(100% - 360px);
 }
 
-.toast-host-main .toast-msg {
+.toast-host-main .toast-msg,
+.toast-host-ai .toast-msg {
   min-height: 26px;
   padding: 3px 6px 3px 9px;
   border-radius: 7px;
@@ -3312,27 +3314,23 @@ select.field-input {
   max-width: 100%;
 }
 
-.toast-host-main .toast-icon-badge {
+.toast-host-main .toast-icon-badge,
+.toast-host-ai .toast-icon-badge {
   width: 16px;
   height: 16px;
 }
 
-.toast-host-main .toast-dismiss {
+.toast-host-main .toast-dismiss,
+.toast-host-ai .toast-dismiss {
   width: 20px;
   height: 20px;
 }
 
 .toast-host-ai {
-  top: 46%;
+  top: 11px;
   left: 50%;
-  transform: translate(-50%, -50%);
-  width: calc(100% - 28px);
-  max-width: 312px;
-}
-
-.toast-host-ai .toast-msg {
-  max-width: 100%;
-  animation: toast-in-center var(--dur-base) var(--ease-out-quint);
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
 }
 
 .toast-msg,
