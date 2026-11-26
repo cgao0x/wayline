@@ -1038,6 +1038,163 @@ pub fn resolve_route_proxy_names(routes: &[RouteRecord]) -> HashMap<String, Stri
     resolved
 }
 
+fn is_non_physical_interface(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "lo"
+        || lower == "meta"
+        || lower == "mihomo"
+        || lower.starts_with("tun")
+        || lower.starts_with("utun")
+        || lower.starts_with("tap")
+        || lower.starts_with("wg")
+        || lower.starts_with("tailscale")
+        || lower.starts_with("docker")
+        || lower.starts_with("br-")
+        || lower.starts_with("veth")
+        || lower.starts_with("virbr")
+        || lower.starts_with("zt")
+        || lower.starts_with("clash")
+        || lower.starts_with("sing")
+        || lower.starts_with("flclash")
+        || lower.starts_with("nekobox")
+}
+
+fn is_external_proxy_tun_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "meta"
+        || lower == "mihomo"
+        || lower.starts_with("utun")
+        || lower.starts_with("tun")
+        || lower.starts_with("clash")
+        || lower.starts_with("sing-tun")
+        || lower.starts_with("flclash")
+        || lower.starts_with("nekobox")
+}
+
+fn is_fake_ip_cidr_hex(dest_hex: &str) -> bool {
+    // `/proc/net/route` encodes IPv4 addresses as little-endian 8-hex-digit words,
+    // so `198.18.0.0` (0xC6, 0x12, 0x00, 0x00) appears as `000012C6`.
+    let Ok(raw) = u32::from_str_radix(dest_hex.trim(), 16) else {
+        return false;
+    };
+    let bytes = raw.to_ne_bytes();
+    bytes[0] == 198 && matches!(bytes[1], 18 | 19)
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_default_physical_interface_from_proc_route<F>(
+    proc_route: &str,
+    is_virtual_iface: F,
+) -> Option<String>
+where
+    F: Fn(&str) -> bool,
+{
+    let mut best: Option<(u32, String)> = None;
+    for line in proc_route.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 8 {
+            continue;
+        }
+        let iface = cols[0];
+        let dest = cols[1];
+        let flags_hex = cols[3];
+        let metric_str = cols[6];
+        let mask = cols[7];
+
+        if dest != "00000000" || mask != "00000000" {
+            continue;
+        }
+        let Ok(flags) = u32::from_str_radix(flags_hex, 16) else {
+            continue;
+        };
+        if flags & 0x1 == 0 {
+            continue;
+        }
+        if is_non_physical_interface(iface) || is_virtual_iface(iface) {
+            continue;
+        }
+        let metric = metric_str.parse::<u32>().unwrap_or(u32::MAX);
+        match &best {
+            Some((best_metric, _)) if metric >= *best_metric => {}
+            _ => best = Some((metric, iface.to_string())),
+        }
+    }
+    best.map(|(_, iface)| iface)
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_external_tun_from_proc_route(proc_route: &str) -> Option<String> {
+    for line in proc_route.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let iface = cols[0];
+        let dest = cols[1];
+        let Ok(flags) = u32::from_str_radix(cols[3], 16) else {
+            continue;
+        };
+        if flags & 0x1 == 0 {
+            continue;
+        }
+        if is_fake_ip_cidr_hex(dest) || is_external_proxy_tun_name(iface) {
+            return Some(iface.to_string());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn is_sysfs_virtual_interface(iface: &str) -> bool {
+    let sysfs = std::path::Path::new("/sys/class/net").join(iface);
+    std::fs::read_link(&sysfs)
+        .ok()
+        .map(|target| target.to_string_lossy().contains("/virtual/net/"))
+        .unwrap_or(false)
+}
+
+/// Detect the lowest-metric UP physical egress interface on Linux (e.g. `eth0`, `wlan0`)
+/// so unprivileged proxy/benchmark sockets can bypass conflicting third-party TUN rules.
+pub fn detect_default_physical_interface() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let proc_route = std::fs::read_to_string("/proc/net/route").ok()?;
+        parse_default_physical_interface_from_proc_route(&proc_route, is_sysfs_virtual_interface)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Detect whether another proxy TUN interface (e.g. Clash Verge `Meta`, `utun`) is active.
+pub fn detect_external_tun_interface() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(proc_route) = std::fs::read_to_string("/proc/net/route") {
+            if let Some(found) = parse_external_tun_from_proc_route(&proc_route) {
+                return Some(found);
+            }
+        }
+        let entries = std::fs::read_dir("/sys/class/net").ok()?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_external_proxy_tun_name(&name) && is_sysfs_virtual_interface(&name) {
+                let state = std::fs::read_to_string(entry.path().join("operstate"))
+                    .unwrap_or_default();
+                if !state.trim().eq_ignore_ascii_case("down") {
+                    return Some(name);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Compile a hardened `mihomo` runtime YAML with forced controller isolation,
 /// TUN/DNS fake-ip protection, dual-path `fallback` strategy groups, and user rules.
 #[allow(clippy::too_many_arguments)]
@@ -1190,6 +1347,15 @@ pub fn compile_runtime_yaml(
     root.insert("unified-delay".into(), true.into());
     root.insert("tcp-concurrent".into(), true.into());
     root.insert("find-process-mode".into(), "strict".into());
+
+    // When OpenTruth is not driving its own TUN and an external TUN (e.g. Clash Verge Meta)
+    // captures default traffic, bind outbound sockets to the physical NIC so latency probes
+    // and system-proxy mode do not double-hop through another local TUN.
+    if !tun_enabled && detect_external_tun_interface().is_some() {
+        if let Some(physical_iface) = detect_default_physical_interface() {
+            root.insert("interface-name".into(), physical_iface.into());
+        }
+    }
 
     let mut profile = serde_yaml::Mapping::new();
     profile.insert("store-selected".into(), true.into());
@@ -1640,5 +1806,35 @@ proxies:
         assert!(!compiled.yaml.contains("AUTO-FAILOVER"));
         assert!(compiled.yaml.contains("Plain-VLESS (r-sub-dup001)"));
         assert!(compiled.yaml.contains("Trojan-Edge"));
+    }
+
+    #[test]
+    fn parses_proc_net_route_for_physical_egress_and_external_tun() {
+        let with_meta = "\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+wlan0\t00000000\t011FA8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
+docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+Meta\t000012C6\t00000000\t0001\t0\t0\t0\tFCFFFFFF\t0\t0\t0
+";
+        assert_eq!(
+            parse_default_physical_interface_from_proc_route(with_meta, |_| false).as_deref(),
+            Some("eth0")
+        );
+        assert_eq!(
+            parse_external_tun_from_proc_route(with_meta).as_deref(),
+            Some("Meta")
+        );
+
+        let clean_host = "\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+wlan0\t00000000\t011FA8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+";
+        assert_eq!(
+            parse_default_physical_interface_from_proc_route(clean_host, |_| false).as_deref(),
+            Some("wlan0")
+        );
+        assert_eq!(parse_external_tun_from_proc_route(clean_host), None);
     }
 }

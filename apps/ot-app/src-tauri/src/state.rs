@@ -11,7 +11,8 @@ use ot_core::models::{NetworkSnapshot, RoutingMode, SettingsPatch};
 use ot_core::{AppError, AppResult, BusEvent, Database, EventBus};
 use ot_ipc_proto::CoreStartParams;
 use ot_net::compiler::{
-    compile_runtime_yaml, probe_available_dns_port, probe_available_mixed_port,
+    compile_runtime_yaml, detect_default_physical_interface, detect_external_tun_interface,
+    probe_available_dns_port, probe_available_mixed_port,
 };
 use ot_net::{default_daemon_endpoint, DaemonClient, HeartbeatController, MihomoClient};
 use ot_ssh::{PtySessionManager, SshPool};
@@ -573,6 +574,20 @@ impl AppState {
 
         let mixed_port = probe_available_mixed_port();
         let dns_port = probe_available_dns_port(mixed_port);
+        if let Some(ext_tun) = detect_external_tun_interface() {
+            if let Some(phys_iface) = detect_default_physical_interface() {
+                tracing::info!(
+                    external_tun = %ext_tun,
+                    physical_interface = %phys_iface,
+                    "检测到外部 TUN 网卡，测速内核将直出物理网卡绕过二次转发"
+                );
+            } else {
+                tracing::warn!(
+                    external_tun = %ext_tun,
+                    "检测到外部 TUN 网卡但未找到默认物理出口网卡，测速可能经外部 TUN 二次转发"
+                );
+            }
+        }
         let compiled = compile_runtime_yaml(
             &routes,
             &rules,

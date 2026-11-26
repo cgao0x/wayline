@@ -10,7 +10,8 @@ pub mod diagnostics;
 pub mod mihomo;
 
 pub use compiler::{
-    build_dual_path_nodes, compile_runtime_yaml, mask_subscription_url, parse_subscription_payload,
+    build_dual_path_nodes, compile_runtime_yaml, detect_default_physical_interface,
+    detect_external_tun_interface, mask_subscription_url, parse_subscription_payload,
     CompiledRuntimeConfig, DualPathSpec, ProxyNodeIR, RealityOptsIR, WsOptsIR,
 };
 pub use daemon_client::{default_daemon_endpoint, DaemonClient, HeartbeatController};
