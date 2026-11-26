@@ -37,6 +37,7 @@ export const RoutesView: React.FC = () => {
   const routeFilter = useAppStore((s) => s.routeFilter);
   const benchRunning = useAppStore((s) => s.benchRunning);
   const benchProgress = useAppStore((s) => s.benchProgress);
+  const benchTimedOutIds = useAppStore((s) => s.benchTimedOutIds);
 
   const setRoutingMode = useAppStore((s) => s.setRoutingMode);
   const setRouteFilter = useAppStore((s) => s.setRouteFilter);
@@ -113,10 +114,13 @@ export const RoutesView: React.FC = () => {
         <div className="metric-cell">
           <div className="metric-label">{t('routes.latency')}</div>
           <div className="metric-value metric-figure mono tabular">
-            {connected &&
-            activeRoute?.latency_ms !== null &&
-            activeRoute?.latency_ms !== undefined
-              ? `${activeRoute.latency_ms} ms`
+            {connected && activeRoute
+              ? activeRoute.latency_ms !== null &&
+                activeRoute.latency_ms !== undefined
+                ? `${activeRoute.latency_ms} ms`
+                : benchTimedOutIds[activeRoute.id]
+                  ? <span className="latency-timeout">Timeout</span>
+                  : '--'
               : '--'}
           </div>
         </div>
@@ -275,9 +279,12 @@ export const RoutesView: React.FC = () => {
               const r = filteredRoutes[virtualRow.index];
               const isCur = connected && network?.active_route_id === r.id;
               const lat = r.latency_ms;
+              const isTimeout = lat === null && Boolean(benchTimedOutIds[r.id]);
               const dotClass =
                 lat === null
-                  ? 'dot-muted'
+                  ? isTimeout
+                    ? 'dot-err'
+                    : 'dot-muted'
                   : lat < 80
                     ? 'dot-ok'
                     : lat < 150
@@ -322,9 +329,9 @@ export const RoutesView: React.FC = () => {
 
                   <div>
                     <span className="latency-cell">
-                      <SignalBars latency={lat} />
-                      <span className="tabular">
-                        {lat !== null ? `${lat} ms` : '--'}
+                      <SignalBars latency={lat} timedOut={isTimeout} />
+                      <span className={`tabular${isTimeout ? ' latency-timeout' : ''}`}>
+                        {lat !== null ? `${lat} ms` : isTimeout ? 'Timeout' : '--'}
                       </span>
                     </span>
                   </div>

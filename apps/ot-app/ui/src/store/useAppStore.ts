@@ -112,6 +112,25 @@ export function resolveThemePreference(pref: ThemePreference): ThemeMode {
   return 'light';
 }
 
+function pruneTimedOutIds(
+  prev: Record<string, boolean>,
+  network: NetworkSnapshot
+): Record<string, boolean> {
+  const byId = new Map(network.routes.map((r) => [r.id, r]));
+  let changed = false;
+  const next: Record<string, boolean> = {};
+  for (const [id, flag] of Object.entries(prev)) {
+    if (!flag) continue;
+    const route = byId.get(id);
+    if (route && route.latency_ms === null) {
+      next[id] = true;
+    } else {
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
+}
+
 function mergeSettingsPreservingMeta(
   prev: AppSettingsDto | null,
   next: AppSettingsDto
@@ -337,6 +356,7 @@ export interface AppStoreState {
   routeFilter: 'all' | RouteSource;
   benchRunning: boolean;
   benchProgress: { done: number; total: number } | null;
+  benchTimedOutIds: Record<string, boolean>;
 
   // Servers & SSH
   servers: ServerOverview[];
@@ -499,6 +519,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   routeFilter: 'all',
   benchRunning: false,
   benchProgress: null,
+  benchTimedOutIds: {},
 
   servers: [],
   selectedServerId: isTauriRuntime() ? '' : 'srv-tokyo',
@@ -713,7 +734,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
     const unlistenFns = await Promise.all([
       listen<NetworkSnapshot>('net:snapshot-changed', (event) => {
-        set({ network: event.payload });
+        set((s) => ({
+          network: event.payload,
+          benchTimedOutIds: pruneTimedOutIds(s.benchTimedOutIds, event.payload),
+        }));
       }),
       listen<TrafficPolicyChangedEvent>('traffic:policy-changed', (event) => {
         const { target_host, policy } = event.payload;
@@ -794,7 +818,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   loadNetwork: async () => {
     try {
       const network = await bridge.net_get_snapshot();
-      set({ network });
+      set((s) => ({
+        network,
+        benchTimedOutIds: pruneTimedOutIds(s.benchTimedOutIds, network),
+      }));
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
     }
@@ -803,7 +830,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   setConnected: async (connected) => {
     try {
       const network = await bridge.net_set_connected(connected);
-      set({ network });
+      set((s) => ({
+        network,
+        benchTimedOutIds: pruneTimedOutIds(s.benchTimedOutIds, network),
+      }));
       get().pushToast(
         connected ? '全局加密隧道已启动' : '已断开全局代理保护',
         connected ? 'ok' : 'warn'
@@ -816,7 +846,10 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   selectRoute: async (routeId) => {
     try {
       const network = await bridge.net_select_route(routeId);
-      set({ network });
+      set((s) => ({
+        network,
+        benchTimedOutIds: pruneTimedOutIds(s.benchTimedOutIds, network),
+      }));
       const active = network.routes.find((r) => r.id === routeId);
       if (active) {
         get().pushToast(`已切换出口至 ${active.name}`, 'ok');
@@ -839,7 +872,20 @@ export const useAppStore = create<AppStoreState>((set, get) => {
 
   benchmarkRoutes: async (routeIds = null) => {
     if (get().benchRunning) return;
-    set({ benchRunning: true, benchProgress: { done: 0, total: 0 } });
+    set((s) => {
+      let nextTimedOut: Record<string, boolean> = {};
+      if (routeIds !== null) {
+        nextTimedOut = { ...s.benchTimedOutIds };
+        for (const id of routeIds) {
+          delete nextTimedOut[id];
+        }
+      }
+      return {
+        benchRunning: true,
+        benchProgress: { done: 0, total: 0 },
+        benchTimedOutIds: nextTimedOut,
+      };
+    });
     let totalCount = 0;
     let reachableCount = 0;
     try {
@@ -853,9 +899,21 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             reachableCount += 1;
           }
           set((s) => {
-            if (!s.network) return { benchProgress: { done: evt.data.done, total: evt.data.total } };
+            const nextTimedOut = { ...s.benchTimedOutIds };
+            if (evt.data.latency_ms === null) {
+              nextTimedOut[evt.data.route_id] = true;
+            } else {
+              delete nextTimedOut[evt.data.route_id];
+            }
+            if (!s.network) {
+              return {
+                benchProgress: { done: evt.data.done, total: evt.data.total },
+                benchTimedOutIds: nextTimedOut,
+              };
+            }
             return {
               benchProgress: { done: evt.data.done, total: evt.data.total },
+              benchTimedOutIds: nextTimedOut,
               network: {
                 ...s.network,
                 routes: s.network.routes.map((r) =>

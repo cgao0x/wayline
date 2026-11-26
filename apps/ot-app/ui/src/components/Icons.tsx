@@ -30,7 +30,13 @@ export function BrandMark({ size = 24 }: { size?: number }) {
   );
 }
 
-export function SignalBars({ latency }: { latency: number | null }) {
+export function SignalBars({
+  latency,
+  timedOut = false,
+}: {
+  latency: number | null;
+  timedOut?: boolean;
+}) {
   const bars =
     latency === null ? 0 : latency < 65 ? 4 : latency < 120 ? 3 : latency < 180 ? 2 : 1;
   const activeColor =
@@ -41,6 +47,10 @@ export function SignalBars({ latency }: { latency: number | null }) {
         : latency < 150
           ? 'var(--warn)'
           : 'var(--err)';
+  const inactiveColor =
+    latency === null && timedOut
+      ? 'rgba(220, 38, 38, 0.25)'
+      : 'var(--border-strong)';
 
   return (
     <svg
@@ -64,7 +74,7 @@ export function SignalBars({ latency }: { latency: number | null }) {
           width="2"
           height={b.h}
           rx="0.7"
-          fill={b.idx <= bars ? activeColor : 'var(--border-strong)'}
+          fill={b.idx <= bars ? activeColor : inactiveColor}
         />
       ))}
     </svg>

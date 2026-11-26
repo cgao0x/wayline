@@ -560,3 +560,8 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.latency-timeout {
+  color: var(--err);
+  font-weight: 500;
+}
