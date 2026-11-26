@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as Switch from '@radix-ui/react-switch';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   Group,
@@ -55,7 +54,6 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const toggleSidebarCollapsed = useAppStore((s) => s.toggleSidebarCollapsed);
   const setSelectedServerId = useAppStore((s) => s.setSelectedServerId);
   const setAiScope = useAppStore((s) => s.setAiScope);
-  const setConnected = useAppStore((s) => s.setConnected);
   const setAiOpen = useAppStore((s) => s.setAiOpen);
   const toggleAiOpen = useAppStore((s) => s.toggleAiOpen);
   const toggleStageExpanded = useAppStore((s) => s.toggleStageExpanded);
@@ -109,9 +107,6 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   }, [aiOpen, isNarrow]);
 
   const routes = network?.routes ?? [];
-  const connected = network?.connected ?? false;
-  const activeRoute =
-    routes.find((r) => r.id === network?.active_route_id) ?? routes[0] ?? null;
 
   const navItems: Array<{
     id: ActiveView;
@@ -533,83 +528,6 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               </>
             )}
           </div>
-
-          {/* Bottom Connection Dock */}
-          {sidebarCollapsed ? (
-            <Tooltip.Root>
-              <Tooltip.Trigger asChild>
-                <div className="conn-dock collapsed">
-                  <span
-                    className={`status-dot ${connected ? 'dot-ok' : 'dot-muted'}`}
-                  />
-                  <Switch.Root
-                    className="radix-switch-root"
-                    checked={connected}
-                    onCheckedChange={(checked) => void setConnected(checked)}
-                    aria-label="全局保护开关"
-                  >
-                    <Switch.Thumb className="radix-switch-thumb" />
-                  </Switch.Root>
-                </div>
-              </Tooltip.Trigger>
-              <Tooltip.Portal>
-                <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
-                  {connected ? t('shell.statusProtected') : t('shell.statusDisconnected')} ·{' '}
-                  {connected ? activeRoute?.name ?? t('shell.directStandby') : t('shell.directStandby')}
-                  <Tooltip.Arrow className="radix-tooltip-arrow" />
-                </Tooltip.Content>
-              </Tooltip.Portal>
-            </Tooltip.Root>
-          ) : (
-            <div className="conn-dock">
-              <div className="conn-dock-info">
-                <div className="dock-status-row">
-                  <div className="conn-dock-status">
-                    <span
-                      className={`status-dot ${
-                        connected ? 'dot-ok' : 'dot-muted'
-                      }`}
-                    />
-                    <span>{connected ? t('shell.statusProtected') : t('shell.statusDisconnected')}</span>
-                  </div>
-                  <span
-                    className={`dock-latency tabular${
-                      !connected
-                        ? ' muted'
-                        : (activeRoute?.latency_ms ?? 0) >= 100
-                          ? ' warn'
-                          : ''
-                    }`}
-                  >
-                    {connected
-                      ? `${activeRoute?.latency_ms ?? '--'} ms`
-                      : t('shell.standby')}
-                  </span>
-                </div>
-                <div
-                  className="conn-dock-meta"
-                  title={
-                    connected
-                      ? activeRoute?.name ?? t('shell.directStandby')
-                      : t('shell.directStandby')
-                  }
-                >
-                  {connected
-                    ? activeRoute?.name ?? t('shell.directStandby')
-                    : t('shell.directStandby')}
-                </div>
-              </div>
-
-              <Switch.Root
-                className="radix-switch-root"
-                checked={connected}
-                onCheckedChange={(checked) => void setConnected(checked)}
-                aria-label="全局保护开关"
-              >
-                <Switch.Thumb className="radix-switch-thumb" />
-              </Switch.Root>
-            </div>
-          )}
         </aside>
 
         {/* Right Window Content (Top Frameless Drag & Window Controls + Split Workspace/AI) */}
