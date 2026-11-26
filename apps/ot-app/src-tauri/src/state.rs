@@ -250,7 +250,7 @@ impl AppState {
 
         let client = MihomoClient::new(controller_addr.to_string(), controller_secret.to_string());
         let mut ready = false;
-        for _ in 0..20 {
+        for _ in 0..40 {
             if let Ok(Some(status)) = child.try_wait() {
                 let tail = read_log_tail(&log_path);
                 return Err(AppError::KernelError {
@@ -640,7 +640,7 @@ impl AppState {
         let client = MihomoClient::new(compiled.controller_addr, compiled.controller_secret);
 
         let mut ready = false;
-        for _ in 0..20 {
+        for _ in 0..40 {
             if let Ok(Some(status)) = guard.child.try_wait() {
                 let tail = read_log_tail(&log_path);
                 return Err(AppError::KernelError {

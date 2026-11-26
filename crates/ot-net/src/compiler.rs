@@ -1450,6 +1450,12 @@ pub fn compile_runtime_yaml(
             "https://dns.google/dns-query".into(),
         ]),
     );
+    let mut fallback_filter = serde_yaml::Mapping::new();
+    fallback_filter.insert("geoip".into(), false.into());
+    dns.insert(
+        "fallback-filter".into(),
+        serde_yaml::Value::Mapping(fallback_filter),
+    );
     root.insert("dns".into(), serde_yaml::Value::Mapping(dns));
 
     // Proxies
@@ -1820,6 +1826,8 @@ proxies:
         assert!(compiled.yaml.contains("Plain-VLESS (r-sub-dup001)"));
         assert!(compiled.yaml.contains("Trojan-Edge"));
         assert!(compiled.yaml.contains("proxy-server-nameserver"));
+        assert!(compiled.yaml.contains("fallback-filter:"));
+        assert!(compiled.yaml.contains("geoip: false"));
     }
 
     #[test]
