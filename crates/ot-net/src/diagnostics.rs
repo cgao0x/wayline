@@ -464,6 +464,9 @@ where
     Ok(())
 }
 
+const DEFAULT_DELAY_TEST_URL: &str = "http://www.gstatic.com/generate_204";
+const DEFAULT_DELAY_TIMEOUT_MS: u32 = 5000;
+
 async fn measure_route_rtt(
     proxy_name: &str,
     proxy_ir_json: &str,
@@ -471,7 +474,7 @@ async fn measure_route_rtt(
 ) -> Option<u32> {
     if let Some(client) = mihomo {
         return match client
-            .delay_test(proxy_name, "https://www.gstatic.com/generate_204", 4000)
+            .delay_test(proxy_name, DEFAULT_DELAY_TEST_URL, DEFAULT_DELAY_TIMEOUT_MS)
             .await
         {
             Ok(delay) => Some(delay.max(1)),

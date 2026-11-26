@@ -1259,7 +1259,7 @@ pub fn compile_runtime_yaml(
                         if failover_active { "fallback" } else { "select" }.into(),
                     );
                     if failover_active {
-                        grp.insert("url".into(), "https://www.gstatic.com/generate_204".into());
+                        grp.insert("url".into(), "http://www.gstatic.com/generate_204".into());
                         grp.insert("interval".into(), 20.into());
                         grp.insert("timeout".into(), 3000.into());
                         grp.insert("lazy".into(), false.into());
@@ -1306,7 +1306,7 @@ pub fn compile_runtime_yaml(
         let mut auto_grp = serde_yaml::Mapping::new();
         auto_grp.insert("name".into(), "AUTO-FAILOVER".into());
         auto_grp.insert("type".into(), "fallback".into());
-        auto_grp.insert("url".into(), "https://www.gstatic.com/generate_204".into());
+        auto_grp.insert("url".into(), "http://www.gstatic.com/generate_204".into());
         auto_grp.insert("interval".into(), 20.into());
         auto_grp.insert("timeout".into(), 3000.into());
         auto_grp.insert("lazy".into(), false.into());
@@ -1419,8 +1419,21 @@ pub fn compile_runtime_yaml(
             "localhost.ptlogin2.qq.com".into(),
         ]),
     );
+    dns.insert("respect-rules".into(), false.into());
     dns.insert(
         "default-nameserver".into(),
+        serde_yaml::Value::Sequence(vec!["223.5.5.5".into(), "119.29.29.29".into()]),
+    );
+    dns.insert(
+        "proxy-server-nameserver".into(),
+        serde_yaml::Value::Sequence(vec![
+            "223.5.5.5".into(),
+            "119.29.29.29".into(),
+            "1.1.1.1".into(),
+        ]),
+    );
+    dns.insert(
+        "direct-nameserver".into(),
         serde_yaml::Value::Sequence(vec!["223.5.5.5".into(), "119.29.29.29".into()]),
     );
     dns.insert(
@@ -1806,6 +1819,7 @@ proxies:
         assert!(!compiled.yaml.contains("AUTO-FAILOVER"));
         assert!(compiled.yaml.contains("Plain-VLESS (r-sub-dup001)"));
         assert!(compiled.yaml.contains("Trojan-Edge"));
+        assert!(compiled.yaml.contains("proxy-server-nameserver"));
     }
 
     #[test]
