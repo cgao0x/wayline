@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import * as Switch from '@radix-ui/react-switch';
-import { Check, ChevronDown, Pause, Play, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Pause, Play, Plus, Search, Trash2, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import type { DiagStepEvent, TrafficPolicy } from '@/types/ipc';
+import '@/styles/views.css';
 
 function formatRate(bps: number): string {
   if (bps <= 0) return '0 B/s';
@@ -69,24 +70,8 @@ function renderSparklineSvg(
           <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
         </linearGradient>
       </defs>
-      <line
-        x1="0"
-        y1="18"
-        x2={w}
-        y2="18"
-        stroke="var(--border)"
-        strokeDasharray="3 4"
-        strokeWidth="1"
-      />
-      <line
-        x1="0"
-        y1="40"
-        x2={w}
-        y2="40"
-        stroke="var(--border)"
-        strokeDasharray="3 4"
-        strokeWidth="1"
-      />
+      <line x1="0" y1="18" x2={w} y2="18" className="sparkline-gridline" />
+      <line x1="0" y1="40" x2={w} y2="40" className="sparkline-gridline" />
       <path d={dArea} fill="url(#otDownFill)" />
       <path
         d={dLine}
@@ -147,8 +132,10 @@ export const TrafficView: React.FC = () => {
   );
   const toggleRule = useAppStore((s) => s.toggleRule);
   const addTrafficRule = useAppStore((s) => s.addTrafficRule);
+  const deleteRule = useAppStore((s) => s.deleteRule);
 
   const [addRuleOpen, setAddRuleOpen] = useState(false);
+  const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
   const [ruleName, setRuleName] = useState('');
   const [ruleMatchExpr, setRuleMatchExpr] = useState('');
   const [rulePolicy, setRulePolicy] = useState<TrafficPolicy>('proxy');
@@ -261,11 +248,14 @@ export const TrafficView: React.FC = () => {
           </div>
           <button
             type="button"
-            className="btn btn-ghost"
-            style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
+            className="btn btn-ghost btn-compact"
             onClick={() => void toggleTrafficPaused()}
           >
-            {trafficPaused ? <Play size={12} /> : <Pause size={12} />}
+            {trafficPaused ? (
+              <Play size={12} aria-hidden="true" />
+            ) : (
+              <Pause size={12} aria-hidden="true" />
+            )}
             <span>{trafficPaused ? '继续' : '暂停'}</span>
           </button>
         </div>
@@ -299,7 +289,7 @@ export const TrafficView: React.FC = () => {
             const valueText = matched
               ? matched.summary
               : isRunning
-                ? '探测中...'
+                ? '探测中…'
                 : '等待探测';
             return (
               <div key={item.step}>
@@ -334,11 +324,14 @@ export const TrafficView: React.FC = () => {
         {trafficTab === 'rules' ? (
           <button
             type="button"
-            className="btn btn-primary"
-            style={{ height: 26, fontSize: 11.5 }}
+            className="btn btn-primary btn-compact"
             onClick={() => setAddRuleOpen((v) => !v)}
           >
-            {addRuleOpen ? <X size={12} /> : <Plus size={12} />}
+            {addRuleOpen ? (
+              <X size={12} aria-hidden="true" />
+            ) : (
+              <Plus size={12} aria-hidden="true" />
+            )}
             <span>{addRuleOpen ? '收起表单' : '添加规则'}</span>
           </button>
         ) : (
@@ -352,21 +345,26 @@ export const TrafficView: React.FC = () => {
         <>
           <div className="traffic-filter-row">
             <div className="traffic-search-wrap">
-              <Search size={12} className="svg-icon" />
+              <Search size={12} className="svg-icon" aria-hidden="true" />
               <input
                 type="search"
                 className="traffic-search-input"
                 value={connQuery}
                 onChange={(e) => setConnQuery(e.target.value)}
-                placeholder="筛选域名、进程或出口..."
+                placeholder="筛选域名、进程或出口…"
+                aria-label="筛选域名、进程或出口"
+                spellCheck={false}
+                autoComplete="off"
               />
             </div>
             <div className="traffic-filter-pills">
-              <div className="seg-control">
+              <div className="seg-control" role="tablist" aria-label="策略筛选">
                 {policyPills.map((p) => (
                   <button
                     key={p.id}
                     type="button"
+                    role="tab"
+                    aria-selected={connPolicyFilter === p.id}
                     className={`seg-btn${connPolicyFilter === p.id ? ' active' : ''}`}
                     onClick={() => setConnPolicyFilter(p.id)}
                   >
@@ -457,7 +455,7 @@ export const TrafficView: React.FC = () => {
                             >
                               <Select.Value />
                               <Select.Icon>
-                                <ChevronDown size={11} />
+                                <ChevronDown size={11} aria-hidden="true" />
                               </Select.Icon>
                             </Select.Trigger>
                             <Select.Portal>
@@ -478,7 +476,7 @@ export const TrafficView: React.FC = () => {
                                           {policyLabel(pol)}
                                         </Select.ItemText>
                                         <Select.ItemIndicator className="radix-select-item-indicator">
-                                          <Check size={12} />
+                                          <Check size={12} aria-hidden="true" />
                                         </Select.ItemIndicator>
                                       </Select.Item>
                                     )
@@ -524,6 +522,7 @@ export const TrafficView: React.FC = () => {
                     value={ruleName}
                     onChange={(e) => setRuleName(e.target.value)}
                     placeholder="例如：Anthropic API 代理"
+                    autoComplete="off"
                     required
                   />
                 </div>
@@ -537,6 +536,8 @@ export const TrafficView: React.FC = () => {
                     value={ruleMatchExpr}
                     onChange={(e) => setRuleMatchExpr(e.target.value)}
                     placeholder="DOMAIN-SUFFIX,anthropic.com 或 IP-CIDR,1.1.1.0/24"
+                    spellCheck={false}
+                    autoComplete="off"
                     required
                   />
                 </div>
@@ -546,10 +547,13 @@ export const TrafficView: React.FC = () => {
                     value={rulePolicy}
                     onValueChange={(v) => setRulePolicy(v as TrafficPolicy)}
                   >
-                    <Select.Trigger className="radix-select-trigger field-trigger">
+                    <Select.Trigger
+                      className="radix-select-trigger field-trigger"
+                      aria-label="策略动作"
+                    >
                       <Select.Value />
                       <Select.Icon>
-                        <ChevronDown size={12} />
+                        <ChevronDown size={12} aria-hidden="true" />
                       </Select.Icon>
                     </Select.Trigger>
                     <Select.Portal>
@@ -567,7 +571,7 @@ export const TrafficView: React.FC = () => {
                             >
                               <Select.ItemText>{policyLabel(pol)}</Select.ItemText>
                               <Select.ItemIndicator className="radix-select-item-indicator">
-                                <Check size={12} />
+                                <Check size={12} aria-hidden="true" />
                               </Select.ItemIndicator>
                             </Select.Item>
                           ))}
@@ -583,53 +587,124 @@ export const TrafficView: React.FC = () => {
                   value={ruleDesc}
                   onChange={(e) => setRuleDesc(e.target.value)}
                   placeholder="可选备注说明（例如：开发机指定走日本住宅出口）"
+                  aria-label="可选备注说明"
+                  autoComplete="off"
                 />
                 <button
                   type="submit"
                   className="btn btn-primary"
                   disabled={addingRule}
                 >
-                  {addingRule ? '写入中...' : '保存规则'}
+                  {addingRule ? '写入中…' : '保存规则'}
                 </button>
               </div>
             </form>
           )}
 
-          {rules.map((r) => (
-            <div key={r.id} className="rule-row">
-              <div>
-                <div className="rule-name">
-                  <span>{r.name}</span>
-                  <span
-                    className={`policy-badge ${
-                      r.policy === 'reject'
-                        ? 'pol-block'
-                        : r.policy === 'direct'
-                          ? 'pol-direct'
-                          : 'pol-proxy'
-                    }`}
-                    style={{ marginLeft: 8 }}
-                  >
-                    {policyLabel(r.policy)}
-                  </span>
+          {rules.map((r) => {
+            const cleanDesc = r.description?.trim() ?? '';
+            const isAutoFallbackDesc =
+              !cleanDesc ||
+              cleanDesc === `自定义规则 (${r.match_pattern})` ||
+              cleanDesc === `自定义分流规则: ${r.match_pattern}`;
+            const isDuplicatePlain = cleanDesc === r.match_pattern;
+            const labelText = isAutoFallbackDesc
+              ? r.kind === 'builtin_group'
+                ? null
+                : '自定义规则'
+              : isDuplicatePlain
+                ? null
+                : cleanDesc;
+
+            return (
+              <div key={r.id} className="rule-row">
+                <div style={{ minWidth: 0 }}>
+                  <div className="rule-name">
+                    <span>{r.name}</span>
+                    <span
+                      className={`policy-badge ${
+                        r.policy === 'reject'
+                          ? 'pol-block'
+                          : r.policy === 'direct'
+                            ? 'pol-direct'
+                            : 'pol-proxy'
+                      }`}
+                      style={{ marginLeft: 8 }}
+                    >
+                      {policyLabel(r.policy)}
+                    </span>
+                  </div>
+                  <div className="rule-desc">
+                    {labelText && (
+                      <span className="rule-desc-text">{labelText}</span>
+                    )}
+                    <code className="rule-pattern-chip">{r.match_pattern}</code>
+                  </div>
                 </div>
-                <div className="rule-desc">
-                  {r.description}{' '}
-                  <span className="mono" style={{ fontSize: 11 }}>
-                    ({r.match_pattern})
-                  </span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexShrink: 0,
+                  }}
+                >
+                  {r.kind !== 'builtin_group' &&
+                    (confirmDeleteRuleId === r.id ? (
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="table-action-btn"
+                          style={{
+                            color: 'var(--err)',
+                            borderColor: 'var(--err)',
+                          }}
+                          onClick={() => {
+                            setConfirmDeleteRuleId(null);
+                            void deleteRule(r.id);
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="table-action-btn"
+                          onClick={() => setConfirmDeleteRuleId(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="table-action-btn"
+                        title="删除规则"
+                        aria-label={`删除规则 ${r.name}`}
+                        style={{ color: 'var(--err)' }}
+                        onClick={() => setConfirmDeleteRuleId(r.id)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        <span>删除</span>
+                      </button>
+                    ))}
+                  <Switch.Root
+                    className="radix-switch-root"
+                    checked={r.enabled}
+                    onCheckedChange={(checked) => void toggleRule(r.id, checked)}
+                    aria-label={r.name}
+                  >
+                    <Switch.Thumb className="radix-switch-thumb" />
+                  </Switch.Root>
                 </div>
               </div>
-              <Switch.Root
-                className="radix-switch-root"
-                checked={r.enabled}
-                onCheckedChange={(checked) => void toggleRule(r.id, checked)}
-                aria-label={r.name}
-              >
-                <Switch.Thumb className="radix-switch-thumb" />
-              </Switch.Root>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </>

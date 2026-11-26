@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import '@/styles/ai-modals.css';
 import * as Select from '@radix-ui/react-select';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
@@ -83,9 +84,10 @@ function renderMarkdownBlocks(
             type="button"
             className="plan-copy-btn"
             title="复制代码块"
+            aria-label="复制代码块"
             onClick={() => onCopyCode(code)}
           >
-            <Copy size={11} />
+            <Copy size={11} aria-hidden="true" />
           </button>
         </div>
       );
@@ -364,7 +366,7 @@ export const AiSidecar: React.FC = () => {
     <aside className="ai-sidecar" aria-label="AI 运维助手侧栏">
       <div className="sidecar-head">
         <div className="sidecar-head-left">
-          <Sparkles size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <Sparkles size={14} className="sidecar-brand-icon" aria-hidden="true" />
           <span className="sidecar-title">AI 助手</span>
           <Select.Root value={scopeValue} onValueChange={handleScopeChange}>
             <Select.Trigger
@@ -373,7 +375,7 @@ export const AiSidecar: React.FC = () => {
             >
               <Select.Value />
               <Select.Icon>
-                <ChevronDown size={11} />
+                <ChevronDown size={11} aria-hidden="true" />
               </Select.Icon>
             </Select.Trigger>
             <Select.Portal>
@@ -527,11 +529,10 @@ export const AiSidecar: React.FC = () => {
                   {(info.is_key_error || info.is_ollama_error) && (
                     <button
                       type="button"
-                      className="btn btn-ghost"
-                      style={{ height: 26, fontSize: 11.5 }}
+                      className="btn btn-ghost btn-compact"
                       onClick={() => setActiveView('settings')}
                     >
-                      <Settings size={12} />
+                      <Settings size={12} aria-hidden="true" />
                       <span>
                         {info.is_ollama_error
                           ? '前往检查 Ollama'
@@ -542,8 +543,7 @@ export const AiSidecar: React.FC = () => {
                   {info.retry_prompt && (
                     <button
                       type="button"
-                      className="btn btn-primary"
-                      style={{ height: 26, fontSize: 11.5 }}
+                      className="btn btn-primary btn-compact"
                       disabled={aiStreaming}
                       onClick={() =>
                         void sendAiPrompt(
@@ -552,7 +552,7 @@ export const AiSidecar: React.FC = () => {
                         )
                       }
                     >
-                      <RotateCcw size={12} />
+                      <RotateCcw size={12} aria-hidden="true" />
                       <span>重试</span>
                     </button>
                   )}
@@ -666,29 +666,48 @@ export const AiSidecar: React.FC = () => {
                         type="button"
                         className="plan-copy-btn"
                         title="复制命令"
+                        aria-label="复制命令"
                         onClick={() => void handleCopyText(plan.command)}
                       >
-                        <Copy size={12} />
+                        <Copy size={12} aria-hidden="true" />
                       </button>
                     </div>
 
                     {logs.length > 0 && (
-                      <div className="plan-logs">
-                        {logs.map((l, idx) => {
-                          const cls =
-                            l.level === 'ok'
-                              ? 'log-ok'
-                              : l.level === 'warn'
-                                ? 'log-warn'
-                                : l.level === 'err'
-                                  ? 'log-err'
-                                  : 'log-info';
-                          return (
-                            <div key={idx} className={cls}>
-                              [{l.ts}] [{l.host_name}] {l.line}
-                            </div>
-                          );
-                        })}
+                      <div className="plan-logs-wrap">
+                        <div className="plan-logs">
+                          {logs.map((l, idx) => {
+                            const cls =
+                              l.level === 'ok'
+                                ? 'log-ok'
+                                : l.level === 'warn'
+                                  ? 'log-warn'
+                                  : l.level === 'err'
+                                    ? 'log-err'
+                                    : 'log-info';
+                            return (
+                              <div key={idx} className={cls}>
+                                [{l.ts}] [{l.host_name}] {l.line}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          className="plan-copy-btn"
+                          title="复制执行输出"
+                          aria-label="复制执行输出"
+                          onClick={() =>
+                            void handleCopyText(
+                              logs
+                                .map((l) => `[${l.ts}] [${l.host_name}] ${l.line}`)
+                                .join('\n'),
+                              '已复制执行输出'
+                            )
+                          }
+                        >
+                          <Copy size={12} aria-hidden="true" />
+                        </button>
                       </div>
                     )}
 
@@ -750,7 +769,7 @@ export const AiSidecar: React.FC = () => {
 
         {messages.length <= 1 && (
           <div className="ai-welcome-card">
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+            <div className="ai-welcome-title">
               快速上下文与运维场景
             </div>
             <div className="ai-context-pills">
@@ -767,22 +786,13 @@ export const AiSidecar: React.FC = () => {
                   <button
                     key={s.id}
                     type="button"
-                    className="ai-context-pill"
-                    style={
-                      isActive
-                        ? {
-                            borderColor: 'var(--accent)',
-                            color: 'var(--ink-primary)',
-                            fontWeight: 500,
-                          }
-                        : undefined
-                    }
+                    className={`ai-context-pill${isActive ? ' active' : ''}`}
                     onClick={() => {
                       setAiScope({ type: 'single', server_id: s.id });
                       setSelectedServerId(s.id);
                     }}
                   >
-                    <span className={`status-dot ${dotCls}`} />
+                    <span className={`status-dot ${dotCls}`} aria-hidden="true" />
                     <span>{s.name}</span>
                   </button>
                 );
@@ -840,7 +850,7 @@ export const AiSidecar: React.FC = () => {
               <span>
                 已附加终端上下文 ({aiAttachedTerminalCtx.split('\n').length} 行)
               </span>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <div className="ai-ctx-bar-actions">
                 <button
                   type="button"
                   className="ai-ctx-toggle-btn"
@@ -850,10 +860,11 @@ export const AiSidecar: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  className="ai-ctx-clear-btn"
                   onClick={() => setAiAttachedTerminalCtx(null)}
                   aria-label="清除终端上下文"
                 >
-                  <X size={12} />
+                  <X size={12} aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -861,6 +872,7 @@ export const AiSidecar: React.FC = () => {
               <textarea
                 className="ai-ctx-textarea mono"
                 rows={4}
+                spellCheck={false}
                 value={aiAttachedTerminalCtx}
                 onChange={(e) => setAiAttachedTerminalCtx(e.target.value)}
                 aria-label="编辑附加的终端上下文"
@@ -873,7 +885,7 @@ export const AiSidecar: React.FC = () => {
           <textarea
             className="composer-input"
             rows={1}
-            placeholder="输入服务器任务、诊断需求或 SSH 运维指令..."
+            placeholder="输入服务器任务、诊断需求或 SSH 运维指令…"
             value={aiDraftPrompt}
             onChange={(e) => setAiDraftPrompt(e.target.value)}
             onKeyDown={(e) => {

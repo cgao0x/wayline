@@ -4,6 +4,7 @@ import { ArrowUpDown, Check, Plus, RefreshCw, Search } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { SignalBars } from '@/components/Icons';
 import type { RouteSource, RoutingMode } from '@/types/ipc';
+import '@/styles/views.css';
 
 const ROUTING_MODES: Array<{ id: RoutingMode; label: string }> = [
   { id: 'smart_split', label: '智能分流' },
@@ -80,7 +81,7 @@ export const RoutesView: React.FC = () => {
   const virtualizer = useVirtualizer({
     count: filteredRoutes.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 58,
+    estimateSize: () => 62,
     overscan: 6,
   });
 
@@ -138,6 +139,8 @@ export const RoutesView: React.FC = () => {
             <button
               key={m.id}
               type="button"
+              role="tab"
+              aria-selected={routingMode === m.id}
               className={`seg-btn${routingMode === m.id ? ' active' : ''}`}
               onClick={() => void setRoutingMode(m.id)}
             >
@@ -163,23 +166,26 @@ export const RoutesView: React.FC = () => {
 
         <div className="route-tools-right">
           <div className="traffic-search-wrap" style={{ maxWidth: 190, minWidth: 130 }}>
-            <Search size={12} className="svg-icon" />
+            <Search size={12} className="svg-icon" aria-hidden="true" />
             <input
               type="search"
               className="traffic-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索节点或地区..."
+              placeholder="搜索节点或地区…"
               aria-label="搜索节点"
+              spellCheck={false}
+              autoComplete="off"
             />
           </div>
           <button
             type="button"
-            className={`btn btn-ghost${sortByLatency ? ' active' : ''}`}
+            className={`btn btn-ghost route-sort-btn${sortByLatency ? ' active' : ''}`}
             disabled={routes.length === 0}
+            aria-pressed={sortByLatency}
             onClick={() => setSortByLatency((v) => !v)}
           >
-            <ArrowUpDown size={13} />
+            <ArrowUpDown size={13} className="sort-icon" aria-hidden="true" />
             <span>按延迟排序</span>
           </button>
           <button
@@ -189,13 +195,13 @@ export const RoutesView: React.FC = () => {
             onClick={() => void benchmarkRoutes(null)}
           >
             <span className={benchRunning ? 'spin' : ''}>
-              <RefreshCw size={13} />
+              <RefreshCw size={13} aria-hidden="true" />
             </span>
-            <span>
+            <span className="tabular">
               {benchRunning
                 ? benchProgress && benchProgress.total > 0
                   ? `测速中 (${benchProgress.done}/${benchProgress.total})`
-                  : '测速中...'
+                  : '测速中…'
                 : '一键测速'}
             </span>
           </button>
@@ -241,7 +247,7 @@ export const RoutesView: React.FC = () => {
                 className="btn btn-primary"
                 onClick={() => openModal('importSub')}
               >
-                <Plus size={13} />
+                <Plus size={13} aria-hidden="true" />
                 <span>导入订阅或节点</span>
               </button>
             </div>
@@ -315,7 +321,7 @@ export const RoutesView: React.FC = () => {
                   <div>
                     {isCur ? (
                       <span className="connected-label">
-                        <Check size={13} />
+                        <Check size={13} aria-hidden="true" />
                         <span>已连接</span>
                       </span>
                     ) : (

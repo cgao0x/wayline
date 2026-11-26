@@ -4,10 +4,13 @@
 
 import { create } from 'zustand';
 import { listen } from '@tauri-apps/api/event';
-import { bridge, isTauriRuntime } from '@/api/bridge';
+import {
+  type AddServerWithPassphraseParams,
+  bridge,
+  isTauriRuntime,
+} from '@/api/bridge';
 import {
   type ActiveView,
-  type AddServerParams,
   type AddTrafficRuleParams,
   type AiErrorInfo,
   type AiExecutionPlanDto,
@@ -377,7 +380,7 @@ export interface AppStoreState {
   setServerSubTab: (tab: 'services' | 'shell') => void;
   setActivePtySessionId: (id: string | null) => void;
   verifyHostKey: (host: string, port: number) => Promise<HostKeyChallenge>;
-  addServer: (params: AddServerParams) => Promise<ServerOverview>;
+  addServer: (params: AddServerWithPassphraseParams) => Promise<ServerOverview>;
   updateServer: (params: UpdateServerParams) => Promise<ServerOverview>;
   removeServer: (serverId: string) => Promise<void>;
   refreshServerTelemetry: (serverId: string) => Promise<void>;
@@ -397,6 +400,7 @@ export interface AppStoreState {
   loadRules: () => Promise<void>;
   toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
   addTrafficRule: (params: AddTrafficRuleParams) => Promise<TrafficRuleDto>;
+  deleteRule: (ruleId: string) => Promise<void>;
   setDiagOpen: (open: boolean) => void;
   runDiagnostics: () => Promise<void>;
 
@@ -416,7 +420,7 @@ export interface AppStoreState {
 
   // Actions — Settings & Audit
   loadSettings: () => Promise<void>;
-  updateSettings: (patch: SettingsPatch) => Promise<void>;
+  updateSettings: (patch: SettingsPatch) => Promise<boolean>;
   saveSecret: (
     kind: SecretKind,
     id: string,
@@ -981,6 +985,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  deleteRule: async (ruleId) => {
+    try {
+      await bridge.traffic_delete_rule(ruleId);
+      set((s) => ({
+        rules: s.rules.filter((r) => r.id !== ruleId),
+      }));
+      get().pushToast('已删除分流规则', 'info');
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'err');
+    }
+  },
+
   setDiagOpen: (diagOpen) => set({ diagOpen }),
 
   runDiagnostics: async () => {
@@ -1160,29 +1176,51 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ctxToUse,
         handleStreamEvent
       );
-      set({ aiStreaming: false });
     } catch (err) {
-      set({ aiStreaming: false });
       const msg = extractErrorMessage(err);
       appendErrorToSession(msg);
       get().pushToast(msg, 'err');
       // Refresh audit logs because POLICY_FORBIDDEN writes an audit record
       void get().loadAuditLogs();
+    } finally {
+      set({ aiStreaming: false });
     }
   },
 
   approveAiPlan: async (planId, expectedSha256) => {
-    const { activeSessionId } = get();
+    const ownerSessionId =
+      get().aiSessions.find((sess) =>
+        sess.messages.some((m) => m.plan?.plan_id === planId)
+      )?.id ?? get().activeSessionId;
+
+    set({ aiStreaming: true });
+    let streamErrorAppended = false;
     try {
       await bridge.ai_approve_plan(planId, expectedSha256, (evt) => {
         if (evt.event === 'error') {
+          if (!streamErrorAppended) {
+            streamErrorAppended = true;
+            const errMsg = buildAiErrorMessage(
+              ownerSessionId,
+              evt.data.message,
+              '',
+              null
+            );
+            set((s) => ({
+              aiSessions: s.aiSessions.map((sess) =>
+                sess.id === ownerSessionId
+                  ? { ...sess, messages: [...sess.messages, errMsg] }
+                  : sess
+              ),
+            }));
+          }
           get().pushToast(evt.data.message, 'err');
           return;
         }
         set((s) => ({
           aiSessions: applyStreamEventToSessions(
             s.aiSessions,
-            activeSessionId,
+            ownerSessionId,
             evt
           ),
         }));
@@ -1192,11 +1230,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             get().loadServers(),
             get().loadAuditLogs(),
           ]);
-          get().pushToast('计划已批准并执行完成', 'ok');
+          if (evt.data.status === 'completed') {
+            get().pushToast('计划已批准并执行完成', 'ok');
+          } else if (evt.data.status === 'failed') {
+            get().pushToast('计划执行失败，正在整理诊断结论', 'warn');
+          }
         }
       });
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
+    } finally {
+      set({ aiStreaming: false });
     }
   },
 
@@ -1301,8 +1345,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (typeof patch.tun_mode === 'boolean' || typeof patch.auto_failover === 'boolean') {
         void get().loadNetwork();
       }
+      return true;
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
+      return false;
     }
   },
 

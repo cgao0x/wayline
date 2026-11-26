@@ -1,19 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import * as Tooltip from '@radix-ui/react-tooltip';
 import {
+  ChevronDown,
+  ChevronUp,
   Copy,
   Pencil,
   Plus,
   RefreshCw,
   RotateCw,
+  Search,
   Server,
   Sparkles,
   Terminal as TerminalIcon,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { SshTerminal } from '@/components/SshTerminal';
+import '@/styles/views.css';
 
 export const ServersView: React.FC = () => {
+  const activeView = useAppStore((s) => s.activeView);
   const servers = useAppStore((s) => s.servers);
   const selectedServerId = useAppStore((s) => s.selectedServerId);
   const serverSubTab = useAppStore((s) => s.serverSubTab);
@@ -33,9 +40,24 @@ export const ServersView: React.FC = () => {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [mountedTerminalIds, setMountedTerminalIds] = useState<string[]>([]);
+  const [hostSearch, setHostSearch] = useState('');
+  const [listCollapsed, setListCollapsed] = useState(false);
 
   const selectedServer =
     servers.find((s) => s.id === selectedServerId) ?? servers[0] ?? null;
+
+  const filteredServers = useMemo(() => {
+    const q = hostSearch.trim().toLowerCase();
+    if (!q) return servers;
+    return servers.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.host.toLowerCase().includes(q) ||
+        s.region.toLowerCase().includes(q) ||
+        s.os_name.toLowerCase().includes(q) ||
+        s.spec.toLowerCase().includes(q)
+    );
+  }, [servers, hostSearch]);
 
   useEffect(() => {
     if (serverSubTab === 'shell' && selectedServer) {
@@ -52,7 +74,6 @@ export const ServersView: React.FC = () => {
           servers.reduce((acc, s) => acc + s.load_1m, 0) / servers.length
         ).toFixed(2)
       : '0.00';
-  const totalServices = servers.reduce((acc, s) => acc + s.services.length, 0);
 
   const handleCopySsh = async (
     username: string,
@@ -80,7 +101,7 @@ export const ServersView: React.FC = () => {
           className="btn btn-primary"
           onClick={() => openModal('addServer')}
         >
-          <Plus size={13} />
+          <Plus size={13} aria-hidden="true" />
           <span>接入云端主机</span>
         </button>
       </div>
@@ -96,114 +117,200 @@ export const ServersView: React.FC = () => {
   const isRefreshing = refreshingServerId === selectedServer.id;
   const activeTerminals = servers.filter((s) => mountedTerminalIds.includes(s.id));
 
+  const selectHost = (serverId: string) => {
+    setSelectedServerId(serverId);
+    setAiScope({ type: 'single', server_id: serverId });
+  };
+
+  const handleHostRowKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    idx: number,
+    serverId: string
+  ) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      selectHost(serverId);
+    } else if (e.key === 'ArrowDown' && idx + 1 < filteredServers.length) {
+      e.preventDefault();
+      selectHost(filteredServers[idx + 1].id);
+    } else if (e.key === 'ArrowUp' && idx - 1 >= 0) {
+      e.preventDefault();
+      selectHost(filteredServers[idx - 1].id);
+    }
+  };
+
   return (
     <>
-      <div className="telemetry-grid">
-        <div className="metric-cell">
-          <div className="metric-label">主机舰队</div>
-          <div className="metric-value tabular">
-            <span className="status-dot dot-ok pulse" />
-            <span>
-              在线 {onlineCount} / {servers.length}
+      <div
+        className={`server-list-panel${
+          serverSubTab === 'shell' ? ' compact' : ''
+        }`}
+      >
+        <div className="server-list-head">
+          <div className="server-list-head-left">
+            <span className="server-list-heading">
+              主机列表 ({filteredServers.length}
+              {hostSearch.trim() ? `/${servers.length}` : ''})
+            </span>
+            <span className="server-list-summary tabular">
+              在线 {onlineCount}/{servers.length} · 平均负载 {avgLoad} · TOFU
             </span>
           </div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">平均负载</div>
-          <div className="metric-value mono tabular">{avgLoad}</div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">受管服务</div>
-          <div className="metric-value mono tabular">{totalServices}</div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">安全核验</div>
-          <div className="metric-value">TOFU + 钥匙串</div>
-        </div>
-      </div>
 
-      <div className="servers-table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th style={{ width: '21%' }}>主机名</th>
-              <th style={{ width: '31%' }}>区域与规格</th>
-              <th style={{ width: '19%' }}>公网地址</th>
-              <th style={{ width: '17%' }}>CPU / 内存</th>
-              <th style={{ width: '12%' }}>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            {servers.map((s) => {
-              const isSel = s.id === selectedServer.id;
-              const srvMemPct = Math.round(
-                (s.mem_used_mb / Math.max(1, s.mem_total_mb)) * 100
-              );
-              const dotCls =
-                s.status === 'ok'
-                  ? 'dot-ok'
-                  : s.status === 'warn'
-                    ? 'dot-warn'
-                    : 'dot-err';
-              const statusText =
-                s.status === 'ok'
-                  ? '在线'
-                  : s.status === 'warn'
-                    ? '高负载'
-                    : '离线';
-              const statusColor =
-                s.status === 'ok'
-                  ? 'var(--ok)'
-                  : s.status === 'warn'
-                    ? 'var(--warn)'
-                    : 'var(--err)';
-
-              return (
-                <tr
-                  key={s.id}
-                  className={`data-row${isSel ? ' active' : ''}`}
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => {
-                    setSelectedServerId(s.id);
-                    setAiScope({ type: 'single', server_id: s.id });
-                  }}
+          <div className="server-list-head-right">
+            <div className="server-list-search">
+              <Search
+                size={12}
+                className="server-list-search-icon"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                className="server-list-search-input"
+                placeholder="筛选主机名 / IP / 区域…"
+                aria-label="筛选云端主机"
+                spellCheck={false}
+                autoComplete="off"
+                value={hostSearch}
+                onChange={(e) => {
+                  setHostSearch(e.target.value);
+                  if (listCollapsed) setListCollapsed(false);
+                }}
+              />
+              {hostSearch && (
+                <button
+                  type="button"
+                  className="server-list-search-clear"
+                  aria-label="清除主机筛选"
+                  onClick={() => setHostSearch('')}
                 >
-                  <td>
-                    <div className="row-main">
-                      <span className={`status-dot ${dotCls}`} />
-                      <span className="row-main-text">{s.name}</span>
+                  <X size={11} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-compact"
+              aria-expanded={!listCollapsed}
+              onClick={() => setListCollapsed((v) => !v)}
+            >
+              {listCollapsed ? (
+                <ChevronDown size={12} aria-hidden="true" />
+              ) : (
+                <ChevronUp size={12} aria-hidden="true" />
+              )}
+              <span>{listCollapsed ? `展开 (${servers.length})` : '收起列表'}</span>
+            </button>
+          </div>
+        </div>
+
+        {!listCollapsed && (
+          <div
+            className="server-list-scroll"
+            role="listbox"
+            aria-label="云端主机列表"
+          >
+            {filteredServers.length > 0 ? (
+              filteredServers.map((s, idx) => {
+                const isSel = s.id === selectedServer.id;
+                const dotCls =
+                  s.status === 'ok'
+                    ? 'dot-ok'
+                    : s.status === 'warn'
+                      ? 'dot-warn'
+                      : 'dot-err';
+                const rowMemGb = (s.mem_used_mb / 1024).toFixed(1);
+                const rowMemTotalGb = (s.mem_total_mb / 1024).toFixed(0);
+                return (
+                  <div
+                    key={s.id}
+                    role="option"
+                    aria-selected={isSel}
+                    tabIndex={0}
+                    data-server-id={s.id}
+                    className={`server-list-row${isSel ? ' active' : ''}`}
+                    title={`${s.name} · ${s.os_name} (${s.username}@${s.host}:${s.port})`}
+                    onClick={() => selectHost(s.id)}
+                    onKeyDown={(e) => handleHostRowKeyDown(e, idx, s.id)}
+                  >
+                    <div className="server-list-cell-main">
+                      <span className={`status-dot ${dotCls}`} aria-hidden="true" />
+                      <span className="server-list-name">{s.name}</span>
+                      {(s.region || s.spec) && (
+                        <span className="server-list-spec">
+                          {[s.region, s.spec].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
                     </div>
-                  </td>
-                  <td style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {s.region} {s.spec}
-                  </td>
-                  <td className="mono" style={{ fontSize: 12 }}>
-                    {s.host}
-                  </td>
-                  <td className="mono tabular" style={{ fontSize: 12 }}>
-                    {s.cpu_pct}% / {srvMemPct}%
-                  </td>
-                  <td>
-                    <span style={{ color: statusColor, fontWeight: 500 }}>
-                      {statusText}
-                    </span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+
+                    <div className="server-list-endpoint mono">
+                      {s.username}@{s.host}:{s.port}
+                    </div>
+
+                    <div className="server-list-metrics mono">
+                      <span
+                        className={`server-list-metric-badge${s.cpu_pct > 65 ? ' warn' : ''}`}
+                      >
+                        CPU {s.cpu_pct}%
+                      </span>
+                      <span className="server-list-metric-badge">
+                        {rowMemGb}/{rowMemTotalGb}G
+                      </span>
+                      <span
+                        className={`server-list-metric-badge${s.load_1m > 4 ? ' warn' : ''}`}
+                      >
+                        L {s.load_1m.toFixed(2)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="server-list-row-ssh"
+                      aria-label={`打开 ${s.name} 的 SSH 终端`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectHost(s.id);
+                        setServerSubTab('shell');
+                      }}
+                    >
+                      <TerminalIcon size={11} aria-hidden="true" />
+                      <span>终端</span>
+                    </button>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="server-list-empty">
+                <span>未找到匹配「{hostSearch}」的主机</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-compact"
+                  onClick={() => setHostSearch('')}
+                >
+                  清除筛选
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      <div className="inspector-section">
-        <div className="inspector-head">
-          <div>
+      <div
+        className={`servers-workspace ${
+          serverSubTab === 'shell' ? 'is-shell' : 'is-services'
+        }`}
+      >
+        <div className="inspector-head-compact">
+          <div className="inspector-head-left">
             <h2 className="inspector-title">
-              <Server size={15} />
+              <Server size={15} aria-hidden="true" />
               <span>{selectedServer.name}</span>
             </h2>
             <div className="inspector-meta">
-              <span>{selectedServer.os_name}</span>
+              <span className="inspector-meta-os" title={selectedServer.os_name}>
+                {selectedServer.os_name}
+              </span>
               <button
                 type="button"
                 className="ssh-chip"
@@ -216,23 +323,23 @@ export const ServersView: React.FC = () => {
                   )
                 }
               >
-                <Copy size={11} />
+                <Copy size={11} aria-hidden="true" />
                 <span>
                   ssh {selectedServer.username}@{selectedServer.host}:
                   {selectedServer.port}
                 </span>
               </button>
-              <span className="mono tabular">
+              <span className="inspector-meta-load mono tabular">
                 load {selectedServer.load_1m.toFixed(2)} · up{' '}
                 {selectedServer.uptime_days}d
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div className="inspector-actions">
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary btn-compact"
               onClick={() => {
                 setAiScope({ type: 'single', server_id: selectedServer.id });
                 setAiOpen(true);
@@ -241,55 +348,79 @@ export const ServersView: React.FC = () => {
                 );
               }}
             >
-              <Sparkles size={13} />
+              <Sparkles size={12} aria-hidden="true" />
               <span>AI 巡检</span>
             </button>
             <button
               type="button"
-              className={`btn btn-ghost${serverSubTab === 'shell' ? ' active' : ''}`}
+              className={`btn btn-ghost btn-compact${serverSubTab === 'shell' ? ' active' : ''}`}
               onClick={() =>
                 setServerSubTab(serverSubTab === 'shell' ? 'services' : 'shell')
               }
             >
-              <TerminalIcon size={13} />
+              <TerminalIcon size={12} aria-hidden="true" />
               <span>
                 {serverSubTab === 'shell' ? '收起 SSH 终端' : '打开 SSH 终端'}
               </span>
             </button>
             <button
               type="button"
-              className="btn btn-ghost"
+              className="btn btn-ghost btn-compact"
               disabled={isRefreshing}
               onClick={() => void refreshServerTelemetry(selectedServer.id)}
             >
               <span className={isRefreshing ? 'spin' : ''}>
-                <RefreshCw size={13} />
+                <RefreshCw size={12} aria-hidden="true" />
               </span>
-              <span>{isRefreshing ? '刷新中...' : '刷新遥测'}</span>
+              <span>{isRefreshing ? '刷新中…' : '刷新遥测'}</span>
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => openEditServerModal(selectedServer)}
-            >
-              <Pencil size={13} />
-              <span>编辑主机</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger-ghost"
-              onClick={() => openDeleteServerModal(selectedServer)}
-            >
-              <Trash2 size={13} />
-              <span>删除</span>
-            </button>
+
+            <Tooltip.Root>
+              <Tooltip.Trigger asChild>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon-compact"
+                  aria-label="编辑主机"
+                  onClick={() => openEditServerModal(selectedServer)}
+                >
+                  <Pencil size={12} aria-hidden="true" />
+                  <span className="inspector-action-label">编辑</span>
+                </button>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
+                  编辑主机
+                  <Tooltip.Arrow className="radix-tooltip-arrow" />
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+
+            <Tooltip.Root>
+              <Tooltip.Trigger asChild>
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost btn-icon-compact"
+                  aria-label="删除"
+                  onClick={() => openDeleteServerModal(selectedServer)}
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                  <span className="inspector-action-label">删除</span>
+                </button>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
+                  删除主机
+                  <Tooltip.Arrow className="radix-tooltip-arrow" />
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
           </div>
         </div>
 
-        <div className="meter-grid">
-          <div>
-            <div className="meter-top">
-              <span className="meter-label">CPU 使用率</span>
+        <div className="meter-strip">
+          <div className="meter-strip-cell">
+            <div className="meter-strip-head">
+              <span className="meter-label">CPU</span>
               <span className="meter-val mono tabular">
                 {selectedServer.cpu_pct}%
               </span>
@@ -301,9 +432,9 @@ export const ServersView: React.FC = () => {
               />
             </div>
           </div>
-          <div>
-            <div className="meter-top">
-              <span className="meter-label">内存占用</span>
+          <div className="meter-strip-cell">
+            <div className="meter-strip-head">
+              <span className="meter-label">内存</span>
               <span className="meter-val mono tabular">
                 {(selectedServer.mem_used_mb / 1024).toFixed(1)} /{' '}
                 {(selectedServer.mem_total_mb / 1024).toFixed(1)} GB
@@ -316,9 +447,9 @@ export const ServersView: React.FC = () => {
               />
             </div>
           </div>
-          <div>
-            <div className="meter-top">
-              <span className="meter-label">磁盘空间</span>
+          <div className="meter-strip-cell">
+            <div className="meter-strip-head">
+              <span className="meter-label">磁盘</span>
               <span className="meter-val mono tabular">
                 {selectedServer.disk_used_gb} / {selectedServer.disk_total_gb}{' '}
                 GB
@@ -333,7 +464,7 @@ export const ServersView: React.FC = () => {
           </div>
         </div>
 
-        <div className="filter-bar" style={{ padding: 0, marginBottom: 10 }}>
+        <div className="server-subtabs">
           <div className="tab-strip">
             <button
               type="button"
@@ -350,23 +481,38 @@ export const ServersView: React.FC = () => {
               SSH 终端
             </button>
           </div>
-          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+          <span className="server-subtabs-hint">
             {serverSubTab === 'shell'
               ? '交互式 PTY 会话保活（切 Tab 不断连 · 输出可预填至 AI）'
               : '支持按具体服务行安全重载或拉取日志'}
           </span>
         </div>
 
-        {activeTerminals.map((srv) => {
-          const isVis = serverSubTab === 'shell' && srv.id === selectedServer.id;
-          return (
-            <div key={srv.id} style={{ display: isVis ? 'block' : 'none' }}>
-              <SshTerminal server={srv} visible={isVis} />
-            </div>
-          );
-        })}
+        <div
+          className="server-terminal-stage"
+          style={{ display: serverSubTab === 'shell' ? 'flex' : 'none' }}
+        >
+          {activeTerminals.map((srv) => {
+            const isVis =
+              activeView === 'servers' &&
+              serverSubTab === 'shell' &&
+              srv.id === selectedServer.id;
+            return (
+              <div
+                key={srv.id}
+                className="server-terminal-slot"
+                style={{ display: isVis ? 'flex' : 'none' }}
+              >
+                <SshTerminal server={srv} visible={isVis} />
+              </div>
+            );
+          })}
+        </div>
 
-        <div style={{ display: serverSubTab === 'services' ? 'block' : 'none' }}>
+        <div
+          className="server-services-stage"
+          style={{ display: serverSubTab === 'services' ? 'block' : 'none' }}
+        >
           <table className="data-table">
             <thead>
               <tr>
@@ -406,10 +552,10 @@ export const ServersView: React.FC = () => {
                           </span>
                         </div>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono tabular" style={{ fontSize: 12 }}>
                         {svc.listen_port}
                       </td>
-                      <td>{svc.uptime_label}</td>
+                      <td className="tabular">{svc.uptime_label}</td>
                       <td style={{ color: txtColor, fontWeight: 500 }}>
                         {svc.status_text}
                       </td>
@@ -424,9 +570,9 @@ export const ServersView: React.FC = () => {
                             }
                           >
                             <span className={isSvcReloading ? 'spin' : ''}>
-                              <RotateCw size={11} />
+                              <RotateCw size={11} aria-hidden="true" />
                             </span>
-                            <span>{isSvcReloading ? '重载中' : '重载'}</span>
+                            <span>{isSvcReloading ? '重载中…' : '重载'}</span>
                           </button>
                           <button
                             type="button"
@@ -437,9 +583,11 @@ export const ServersView: React.FC = () => {
                                 server_id: selectedServer.id,
                               });
                               setAiOpen(true);
-                              void sendAiPrompt(
-                                `查看 ${selectedServer.name} 上 ${svc.name} 服务最近错误与启动日志并分析异常原因。`
-                              );
+                              const logPrompt =
+                                svc.listen_port === 'container'
+                                  ? `请查看 ${selectedServer.name} 上 Docker 容器「${svc.name}」的最近日志（该服务为 Docker 容器，请优先使用 docker logs --tail 80 ${svc.name}，切勿使用 journalctl/systemctl）并分析异常原因。`
+                                  : `请查看 ${selectedServer.name} 上服务「${svc.name}」（监听 ${svc.listen_port}）的最近错误与启动日志（优先使用 journalctl -u ${svc.name} -n 80 --no-pager）并分析异常原因。`;
+                              void sendAiPrompt(logPrompt);
                             }}
                           >
                             查日志

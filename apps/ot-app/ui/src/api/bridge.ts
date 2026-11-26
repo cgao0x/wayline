@@ -31,6 +31,7 @@ import {
   type SecretKind,
   type ServerOverview,
   type SettingsPatch,
+  type SshAuthMethod,
   type SubscriptionInfo,
   type SyncStatusDto,
   type TrafficFrame,
@@ -52,7 +53,7 @@ export const AVAILABLE_MODELS = [
 ] as const;
 
 export interface PromptPreset {
-  key: 'deploy' | 'troubleshoot' | 'inspect';
+  key: 'containers' | 'troubleshoot' | 'inspect';
   label: string;
   desc: string;
   icon: 'shield' | 'activity' | 'server';
@@ -61,11 +62,11 @@ export interface PromptPreset {
 
 export const PROMPT_PRESETS: readonly PromptPreset[] = [
   {
-    key: 'deploy',
-    label: '部署双路防封节点',
-    desc: '配置 VLESS Reality 与 Cloudflare Tunnel 双活出口并自动写入线路列表',
-    icon: 'shield',
-    text: '在当前选中主机部署一套带 Cloudflare Tunnel 兜底的双路防封节点，并同步到我的节点列表。',
+    key: 'containers',
+    label: '容器与端口巡检',
+    desc: '检查运行中的 Docker 容器、监听端口与异常进程状态',
+    icon: 'server',
+    text: '检查当前主机运行中的 Docker 容器、监听端口与异常进程',
   },
   {
     key: 'troubleshoot',
@@ -78,7 +79,7 @@ export const PROMPT_PRESETS: readonly PromptPreset[] = [
     key: 'inspect',
     label: '诊断主机资源',
     desc: '采集 CPU、内存、端口监听与容器负载并定位高占用进程',
-    icon: 'server',
+    icon: 'shield',
     text: '检查目标主机 CPU、内存与容器占用，定位是否存在内存泄漏或高负载进程。',
   },
 ];
@@ -455,6 +456,10 @@ interface PtySessionState {
   onBytes: IpcChannelCallback<Uint8Array>;
 }
 
+type SimServerOverview = ServerOverview & {
+  auth_method?: SshAuthMethod | string;
+};
+
 interface SimState {
   connected: boolean;
   routing_mode: RoutingMode;
@@ -463,7 +468,7 @@ interface SimState {
   auto_failover: boolean;
   routes: RouteNode[];
   subscriptions: SubscriptionInfo[];
-  servers: ServerOverview[];
+  servers: SimServerOverview[];
   knownHosts: Record<string, { algorithm: string; fingerprint: string }>;
   rules: TrafficRuleDto[];
   connections: ActiveConnectionItem[];
@@ -620,6 +625,7 @@ function createInitialSimState(): SimState {
         load_1m: 0.14,
         uptime_days: 19,
         status: 'ok',
+        auth_method: 'managed_ed25519',
         services: [
           { name: 'xray-core', listen_port: '443', uptime_label: '19 天', status: 'ok', status_text: '运行中' },
           { name: 'cloudflared', listen_port: '443', uptime_label: '19 天', status: 'ok', status_text: '已连接' },
@@ -644,6 +650,7 @@ function createInitialSimState(): SimState {
         load_1m: 0.19,
         uptime_days: 42,
         status: 'ok',
+        auth_method: 'managed_ed25519',
         services: [
           { name: 'cloudflared', listen_port: '443', uptime_label: '42 天', status: 'ok', status_text: '已连接' },
           { name: 'nginx', listen_port: '443', uptime_label: '42 天', status: 'ok', status_text: '运行中' },
@@ -667,6 +674,7 @@ function createInitialSimState(): SimState {
         load_1m: 0.39,
         uptime_days: 11,
         status: 'warn',
+        auth_method: 'password',
         services: [
           { name: 'dockerd', listen_port: 'unix', uptime_label: '11 天', status: 'ok', status_text: '运行中' },
           { name: 'api-gateway', listen_port: '8080', uptime_label: '3 天', status: 'warn', status_text: '内存偏高' },
@@ -1031,7 +1039,17 @@ function formatGi(mb: number): string {
   return `${(mb / 1024).toFixed(1)}Gi`;
 }
 
-function executePtyCommand(pty: PtySessionState, srv: ServerOverview, rawCmd: string): void {
+function simAuthLabel(srv: SimServerOverview): string {
+  const auth = srv.auth_method;
+  if (!auth) return 'SSH';
+  if (auth === 'password' || (typeof auth === 'object' && 'password' in auth)) {
+    return 'password';
+  }
+  if (auth === 'ssh_agent') return 'ssh-agent';
+  return 'Ed25519 key';
+}
+
+function executePtyCommand(pty: PtySessionState, srv: SimServerOverview, rawCmd: string): void {
   const cmd = rawCmd.trim();
   if (!cmd) {
     emitPty(pty, ptyPrompt(srv));
@@ -1045,7 +1063,7 @@ function executePtyCommand(pty: PtySessionState, srv: ServerOverview, rawCmd: st
       pty.connected = true;
       emitPty(
         pty,
-        `${ANSI.cyan}Reconnected to ${srv.name} (${srv.host}:${srv.port}) via Ed25519${ANSI.reset}\r\n`
+        `${ANSI.cyan}Reconnected to ${srv.name} (${srv.host}:${srv.port}) via ${simAuthLabel(srv)}${ANSI.reset}\r\n`
       );
       emitPty(pty, ptyPrompt(srv));
       return;
@@ -2042,7 +2060,7 @@ export async function traffic_add_rule(
     id: `rule-${Date.now()}`,
     kind,
     name: trimmedName,
-    description: params.description.trim() || `自定义规则 (${trimmedExpr})`,
+    description: params.description.trim(),
     match_pattern: trimmedExpr,
     policy: params.policy,
     enabled: true,
@@ -2051,6 +2069,23 @@ export async function traffic_add_rule(
   };
   sim.rules.unshift(rule);
   return deepClone(rule);
+}
+
+export async function traffic_delete_rule(ruleId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    return invokeTauri<void>('traffic_delete_rule', { ruleId });
+  }
+  const idx = sim.rules.findIndex((r) => r.id === ruleId);
+  if (idx === -1) {
+    throwAppError({ code: 'NOT_FOUND', detail: { resource: `rule:${ruleId}` } });
+  }
+  if (sim.rules[idx].kind === 'builtin_group') {
+    throwAppError({
+      code: 'VALIDATION_ERROR',
+      detail: { field: 'rule_id', reason: '系统内置规则不可删除，请使用开关停用' },
+    });
+  }
+  sim.rules.splice(idx, 1);
 }
 
 export async function traffic_run_diagnostics(
@@ -2157,7 +2192,13 @@ export async function ssh_verify_host_key(
   };
 }
 
-export async function ssh_add_server(params: AddServerParams): Promise<ServerOverview> {
+export type AddServerWithPassphraseParams = AddServerParams & {
+  passphrase?: string | null;
+};
+
+export async function ssh_add_server(
+  params: AddServerWithPassphraseParams
+): Promise<ServerOverview> {
   if (isTauriRuntime()) {
     const trustedFpPayload = params.algorithm
       ? `${params.algorithm}|${params.trusted_fp}`
@@ -2172,6 +2213,7 @@ export async function ssh_add_server(params: AddServerParams): Promise<ServerOve
       auth: params.auth,
       trusted_fp: trustedFpPayload,
       secret_material: params.secret_material ?? null,
+      passphrase: params.passphrase ?? null,
     });
   }
   if (!params.name.trim() || !params.host.trim()) {
@@ -2198,7 +2240,7 @@ export async function ssh_add_server(params: AddServerParams): Promise<ServerOve
     fingerprint: params.trusted_fp,
   };
 
-  const srv: ServerOverview = {
+  const srv: SimServerOverview = {
     id: `srv-${Date.now()}`,
     name: params.name.trim(),
     region: params.region.trim() || '东京',
@@ -2215,6 +2257,7 @@ export async function ssh_add_server(params: AddServerParams): Promise<ServerOve
     load_1m: 0.08,
     uptime_days: 1,
     status: 'ok',
+    auth_method: params.auth,
     services: [
       { name: 'xray-core', listen_port: '443', uptime_label: '1 天', status: 'ok', status_text: '运行中' },
       { name: 'nginx', listen_port: '80 / 443', uptime_label: '1 天', status: 'ok', status_text: '运行中' },
@@ -2346,7 +2389,7 @@ export async function ssh_pty_open(
     if (!sim.ptys[sessionId]) return;
     emitPty(
       pty,
-      `${ANSI.cyan}Connected to ${srv.name} (${srv.host}:${srv.port}) via Ed25519 key${ANSI.reset}\r\n` +
+      `${ANSI.cyan}Connected to ${srv.name} (${srv.host}:${srv.port}) via ${simAuthLabel(srv)}${ANSI.reset}\r\n` +
         `${ANSI.dim}Welcome to ${srv.os_name} (OpenTruth Interactive SSH Tunnel)${ANSI.reset}\r\n` +
         `${ANSI.dim}Type "help" for available commands, or click a quick chip above.${ANSI.reset}\r\n`
     );
@@ -2803,6 +2846,50 @@ export async function ai_abort_running_plan(planId: string): Promise<void> {
   });
 }
 
+export async function ai_test_provider(
+  providerId: string,
+  baseUrl?: string | null,
+  model?: string | null,
+  apiKey?: string | null
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invokeTauri<string>('ai_test_provider', {
+      providerId,
+      baseUrl: baseUrl?.trim() ? baseUrl.trim() : null,
+      model: model?.trim() ? model.trim() : null,
+      apiKey: apiKey?.trim() ? apiKey.trim() : null,
+    });
+  }
+
+  await new Promise((r) => setTimeout(r, 220));
+  const defaultBases: Record<string, string> = {
+    gemini: 'https://generativelanguage.googleapis.com',
+    claude: 'https://api.anthropic.com',
+    openai: 'https://api.openai.com/v1',
+    ollama: 'http://127.0.0.1:11434',
+  };
+  const targetBase = (baseUrl?.trim() || defaultBases[providerId] || '').replace(/\/+$/, '');
+  if (!/^https?:\/\/.+/i.test(targetBase)) {
+    throwAppError({
+      code: 'VALIDATION_ERROR',
+      detail: { field: 'base_url', reason: `接口地址格式无效: ${targetBase}` },
+    });
+  }
+  if (providerId === 'ollama') {
+    return `Browser Preview 模拟：Ollama (${targetBase}) 连通正常 · 本地模型 ${model?.trim() || 'qwen2.5:14b'}`;
+  }
+  const hasKey =
+    Boolean(apiKey?.trim()) ||
+    Boolean(sim.settings.configured_secrets?.[`ai_key:${providerId}`]);
+  if (!hasKey) {
+    throwAppError({
+      code: 'KEYRING_ERROR',
+      detail: { message: `尚未配置 ${providerId} API Key，请先写入密钥到系统钥匙串后再测试。` },
+    });
+  }
+  return `Browser Preview 模拟：${providerId} 端点 ${targetBase} 鉴权通过（模型 ${model?.trim() || 'default'}）`;
+}
+
 export async function ai_deploy_dual_path_node(
   serverId: string,
   onEvent: IpcChannelCallback<DeployStepEvent>
@@ -3004,6 +3091,7 @@ export const bridge = {
   traffic_list_rules,
   traffic_toggle_rule,
   traffic_add_rule,
+  traffic_delete_rule,
   traffic_run_diagnostics,
   ssh_list_servers,
   ssh_verify_host_key,
@@ -3023,6 +3111,7 @@ export const bridge = {
   ai_approve_plan,
   ai_cancel_plan,
   ai_abort_running_plan,
+  ai_test_provider,
   ai_deploy_dual_path_node,
   sys_get_settings,
   sys_update_settings,

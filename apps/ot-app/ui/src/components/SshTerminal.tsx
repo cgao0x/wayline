@@ -1,10 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Copy, Sparkles } from 'lucide-react';
 import { bridge, encodeBase64Utf8, SHELL_SNIPPETS } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
-import type { ServerOverview } from '@/types/ipc';
+import type { ServerOverview, SshAuthMethod } from '@/types/ipc';
+
+type ServerWithOptionalAuth = ServerOverview & {
+  auth_method?: SshAuthMethod | string | null;
+};
+
+function formatAuthLabel(server: ServerWithOptionalAuth): string {
+  const auth = server.auth_method;
+  if (!auth) return 'SSH 会话';
+  if (typeof auth === 'string') {
+    if (auth === 'managed_ed25519') return 'SSH 私钥';
+    if (auth === 'password') return '密码认证';
+    if (auth === 'ssh_agent') return 'SSH Agent';
+    return auth;
+  }
+  if ('managed_ed25519' in auth) return 'SSH 私钥';
+  if ('password' in auth) return '密码认证';
+  return 'SSH 会话';
+}
 
 interface SshTerminalProps {
   server: ServerOverview;
@@ -13,10 +31,44 @@ interface SshTerminalProps {
 
 const SSH_CLOSED_SENTINEL = '[opentruth:ssh-closed]';
 
+function resolveXtermTheme(): ITheme {
+  const styles = getComputedStyle(document.documentElement);
+  const readVar = (name: string, fallback: string) => {
+    const val = styles.getPropertyValue(name).trim();
+    return val || fallback;
+  };
+  const bg = readVar('--xterm-bg', '#09090B');
+  const fg = readVar('--xterm-fg', '#E4E4E7');
+  const cursor = readVar('--xterm-cursor', '#3B82F6');
+  const selectionBackground = readVar('--accent-ring', 'rgba(59, 130, 246, 0.3)');
+  const err = readVar('--err', '#F87171');
+  const ok = readVar('--ok', '#22C55E');
+  const warn = readVar('--warn', '#F59E0B');
+  const accent = readVar('--accent', '#3B82F6');
+  const brightBlack = readVar('--term-ink-muted', '#71717A');
+
+  return {
+    background: bg,
+    foreground: fg,
+    cursor,
+    selectionBackground,
+    black: bg,
+    red: err,
+    green: ok,
+    yellow: warn,
+    blue: accent,
+    magenta: '#C084FC',
+    cyan: '#22D3EE',
+    white: fg,
+    brightBlack,
+  };
+}
+
 export const SshTerminal: React.FC<SshTerminalProps> = ({
   server,
   visible = true,
 }) => {
+  const theme = useAppStore((s) => s.theme);
   const pushToast = useAppStore((s) => s.pushToast);
   const setActivePtySessionId = useAppStore((s) => s.setActivePtySessionId);
   const setAiScope = useAppStore((s) => s.setAiScope);
@@ -75,9 +127,10 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
   useEffect(() => {
     if (!visible) return;
     const raf = requestAnimationFrame(() => {
+      const el = containerRef.current;
       const term = termRef.current;
       const fitAddon = fitRef.current;
-      if (term && fitAddon) {
+      if (el && term && fitAddon && el.clientWidth > 0 && el.clientHeight > 0) {
         try {
           fitAddon.fit();
           const sid = sessionIdRef.current;
@@ -102,21 +155,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
       fontSize: 12.5,
       lineHeight: 1.45,
       fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      theme: {
-        background: '#0D1117',
-        foreground: '#E5E9F0',
-        cursor: '#5286FF',
-        selectionBackground: 'rgba(82, 134, 255, 0.3)',
-        black: '#0D1117',
-        red: '#F87171',
-        green: '#4ADE80',
-        yellow: '#FBBF24',
-        blue: '#60A5FA',
-        magenta: '#C084FC',
-        cyan: '#22D3EE',
-        white: '#E5E9F0',
-        brightBlack: '#64748B',
-      },
+      theme: resolveXtermTheme(),
       scrollback: 2000,
     });
 
@@ -135,6 +174,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
     });
 
     const ro = new ResizeObserver(() => {
+      if (el.clientWidth === 0 || el.clientHeight === 0) return;
       try {
         fitAddon.fit();
         const sid = sessionIdRef.current;
@@ -163,6 +203,12 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
       fitRef.current = null;
     };
   }, [server.id, reconnectSeq, openSession, setActivePtySessionId]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = resolveXtermTheme();
+  }, [theme]);
 
   const handleRunChip = (cmd: string) => {
     const sid = sessionIdRef.current;
@@ -193,7 +239,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
     } else {
       termRef.current?.reset();
       setReconnectSeq((n) => n + 1);
-      pushToast(`正在重新连接 ${server.name}...`, 'ok');
+      pushToast(`正在重新连接 ${server.name}…`, 'ok');
     }
   };
 
@@ -244,7 +290,9 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
           <span className="mono term-bar-host">
             {server.username}@{server.name} ({server.host}:{server.port})
           </span>
-          <span style={{ color: '#8B95A7' }}>{connected ? 'Ed25519' : '已断开'}</span>
+          <span className="term-bar-algo">
+            {connected ? formatAuthLabel(server) : '已断开'}
+          </span>
         </div>
         <div className="term-bar-actions">
           <button
@@ -252,7 +300,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
             type="button"
             onClick={() => void handleSendToAi()}
           >
-            <Sparkles size={11} />
+            <Sparkles size={11} aria-hidden="true" />
             <span>发给 AI 分析</span>
           </button>
           <button
@@ -260,7 +308,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
             type="button"
             onClick={() => void handleCopyOutput()}
           >
-            <Copy size={11} />
+            <Copy size={11} aria-hidden="true" />
             <span>复制输出</span>
           </button>
           <button className="term-btn" type="button" onClick={handleClear}>

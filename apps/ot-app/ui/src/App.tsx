@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Maximize2, Minimize2, Moon, Sun } from 'lucide-react';
 import { bridge, isTauriRuntime } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
@@ -43,6 +43,15 @@ export const App: React.FC = () => {
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
 
   const isTauri = isTauriRuntime();
+  const [hasVisitedServers, setHasVisitedServers] = useState(
+    () => activeView === 'servers'
+  );
+
+  useEffect(() => {
+    if (activeView === 'servers') {
+      setHasVisitedServers(true);
+    }
+  }, [activeView]);
 
   useEffect(() => {
     void bootstrap();
@@ -236,7 +245,18 @@ export const App: React.FC = () => {
       <div className="stage-canvas">
         <LayoutShell>
           {activeView === 'routes' && <RoutesView />}
-          {activeView === 'servers' && <ServersView />}
+          {hasVisitedServers && (
+            <div
+              style={{
+                display: activeView === 'servers' ? 'flex' : 'none',
+                flex: 1,
+                minHeight: 0,
+                flexDirection: 'column',
+              }}
+            >
+              <ServersView />
+            </div>
+          )}
           {activeView === 'traffic' && <TrafficView />}
           {activeView === 'settings' && <SettingsView />}
         </LayoutShell>
