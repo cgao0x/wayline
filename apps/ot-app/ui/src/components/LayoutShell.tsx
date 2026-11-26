@@ -116,7 +116,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const navItems: Array<{
     id: ActiveView;
     label: string;
-    icon: React.FC<{ size?: number }>;
+    icon: React.FC<{ size?: number; strokeWidth?: number }>;
     count?: string;
   }> = [
     { id: 'routes', label: t('shell.navRoutes'), icon: Globe, count: String(routes.length) },
@@ -327,7 +327,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                       aria-label={t('shell.collapseSidebar')}
                       onClick={toggleSidebarCollapsed}
                     >
-                      <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
+                      <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   </Tooltip.Trigger>
                   <Tooltip.Portal>
@@ -352,7 +352,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                       aria-label={t('shell.expandSidebar')}
                       onClick={toggleSidebarCollapsed}
                     >
-                      <PanelLeftOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <span className="nav-icon">
+                        <PanelLeftOpen size={18} strokeWidth={1.75} aria-hidden="true" />
+                      </span>
                     </button>
                   </Tooltip.Trigger>
                   <Tooltip.Portal>
@@ -380,7 +382,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                           onClick={() => setActiveView(item.id)}
                         >
                           <span className="nav-icon">
-                            <Icon size={17} aria-hidden="true" />
+                            <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
                           </span>
                         </button>
                       </Tooltip.Trigger>
@@ -403,7 +405,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                   >
                     <span className="nav-item-left">
                       <span className="nav-icon">
-                        <Icon size={15} aria-hidden="true" />
+                        <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
                       </span>
                       <span>{item.label}</span>
                     </span>
@@ -427,7 +429,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                       aria-label={t('shell.addServerTip')}
                       onClick={() => openModal('addServer')}
                     >
-                      <Plus size={15} aria-hidden="true" />
+                      <span className="nav-icon">
+                        <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
+                      </span>
                     </button>
                   </Tooltip.Trigger>
                   <Tooltip.Portal>
