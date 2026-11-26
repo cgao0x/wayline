@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod single_instance;
 pub mod state;
 
 use std::path::PathBuf;
@@ -72,6 +73,15 @@ pub fn run() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+
+    let instance_guard = match single_instance::acquire_or_notify_existing() {
+        single_instance::SingleInstanceOutcome::Primary(guard) => guard,
+        single_instance::SingleInstanceOutcome::NotifiedExisting => {
+            tracing::info!("检测到已运行的 OpenTruth 实例，已唤醒现有窗口");
+            return;
+        }
+    };
+    let instance_guard_slot = std::sync::Mutex::new(Some(instance_guard));
 
     let builder = specta_builder();
 
@@ -201,6 +211,17 @@ pub fn run() {
                     .await
                     {
                         tracing::warn!("启动自动连接代理失败: {err}");
+                    }
+                });
+            }
+
+            if let Some(guard) = instance_guard_slot.lock().ok().and_then(|mut s| s.take()) {
+                let wake_handle = app.handle().clone();
+                single_instance::start_activation_listener(guard, move || {
+                    if let Some(win) = wake_handle.get_webview_window("main") {
+                        let _ = win.unminimize();
+                        let _ = win.show();
+                        let _ = win.set_focus();
                     }
                 });
             }
