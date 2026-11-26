@@ -2690,8 +2690,8 @@ select.field-input option {
 }
 
 .composer-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: var(--ink-muted);
+  box-shadow: 0 0 0 2px var(--border);
 }
 
 .composer-input {
@@ -2705,6 +2705,12 @@ select.field-input option {
   min-height: 34px;
   max-height: 82px;
   color: var(--ink-primary);
+}
+
+.composer-input:focus,
+.composer-input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .composer-input::placeholder {
@@ -3034,6 +3040,13 @@ select.field-input {
   background: var(--surface-bg);
   color: var(--ink-primary);
   font-size: 13.5px;
+  outline: none;
+}
+
+.cmd-palette-input:focus,
+.cmd-palette-input:focus-visible,
+[cmdk-input]:focus,
+[cmdk-input]:focus-visible {
   outline: none;
 }
 

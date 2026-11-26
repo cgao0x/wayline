@@ -512,7 +512,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               panelRef={aiPanelRef}
               collapsible
               collapsedSize={0}
-              defaultSize={356}
+              defaultSize={0}
               minSize={300}
               maxSize={480}
               onResize={(panelSize) => {

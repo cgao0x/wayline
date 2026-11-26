@@ -453,7 +453,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   locale: resolveLanguagePreference(initialLangPref),
   stageExpanded: false,
   activeView: 'routes',
-  aiOpen: true,
+  aiOpen: false,
   commandPaletteOpen: false,
   activeModal: null,
   editingServer: null,

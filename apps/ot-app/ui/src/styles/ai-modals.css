@@ -398,8 +398,8 @@
 }
 
 .ai-sidecar .composer-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
+  border-color: var(--ink-muted);
+  box-shadow: 0 0 0 2px var(--border);
 }
 
 .ai-sidecar .radix-select-trigger.model-trigger {
