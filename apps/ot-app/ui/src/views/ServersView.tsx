@@ -19,6 +19,43 @@ import { useAppStore } from '@/store/useAppStore';
 import { SshTerminal } from '@/components/SshTerminal';
 import '@/styles/views.css';
 
+const TripleChevronIcon: React.FC<{ direction: 'up' | 'down' }> = ({
+  direction,
+}) => (
+  <svg
+    className={`triple-chevron ${direction === 'up' ? 'is-up' : 'is-down'}`}
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    fill="none"
+    aria-hidden="true"
+  >
+    <path
+      d="M4.25 3.25L8 6.5L11.75 3.25"
+      stroke="currentColor"
+      strokeWidth="1.55"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      opacity="0.42"
+    />
+    <path
+      d="M4.25 6.75L8 10L11.75 6.75"
+      stroke="currentColor"
+      strokeWidth="1.55"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      opacity="0.72"
+    />
+    <path
+      d="M4.25 10.25L8 13.5L11.75 10.25"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const ServersView: React.FC = () => {
   const activeView = useAppStore((s) => s.activeView);
   const servers = useAppStore((s) => s.servers);
@@ -42,6 +79,7 @@ export const ServersView: React.FC = () => {
   const [mountedTerminalIds, setMountedTerminalIds] = useState<string[]>([]);
   const [hostSearch, setHostSearch] = useState('');
   const [listCollapsed, setListCollapsed] = useState(false);
+  const [detailExpanded, setDetailExpanded] = useState(false);
 
   const selectedServer =
     servers.find((s) => s.id === selectedServerId) ?? servers[0] ?? null;
@@ -60,12 +98,12 @@ export const ServersView: React.FC = () => {
   }, [servers, hostSearch]);
 
   useEffect(() => {
-    if (serverSubTab === 'shell' && selectedServer) {
+    if (detailExpanded && serverSubTab === 'shell' && selectedServer) {
       setMountedTerminalIds((prev) =>
         prev.includes(selectedServer.id) ? prev : [...prev, selectedServer.id]
       );
     }
-  }, [serverSubTab, selectedServer]);
+  }, [detailExpanded, serverSubTab, selectedServer]);
 
   const onlineCount = servers.filter((s) => s.status !== 'offline').length;
   const avgLoad =
@@ -143,7 +181,11 @@ export const ServersView: React.FC = () => {
     <>
       <div
         className={`server-list-panel${
-          serverSubTab === 'shell' ? ' compact' : ''
+          !detailExpanded
+            ? ' expanded-list'
+            : serverSubTab === 'shell'
+              ? ' compact'
+              : ''
         }`}
       >
         <div className="server-list-head">
@@ -272,6 +314,7 @@ export const ServersView: React.FC = () => {
                         e.stopPropagation();
                         selectHost(s.id);
                         setServerSubTab('shell');
+                        setDetailExpanded(true);
                       }}
                     >
                       <TerminalIcon size={11} aria-hidden="true" />
@@ -298,7 +341,7 @@ export const ServersView: React.FC = () => {
 
       <div
         className={`servers-workspace ${
-          serverSubTab === 'shell' ? 'is-shell' : 'is-services'
+          detailExpanded && serverSubTab === 'shell' ? 'is-shell' : 'is-services'
         }`}
       >
         <div className="inspector-head-compact">
@@ -353,14 +396,21 @@ export const ServersView: React.FC = () => {
             </button>
             <button
               type="button"
-              className={`btn btn-ghost btn-compact${serverSubTab === 'shell' ? ' active' : ''}`}
-              onClick={() =>
-                setServerSubTab(serverSubTab === 'shell' ? 'services' : 'shell')
-              }
+              className={`btn btn-ghost btn-compact${detailExpanded && serverSubTab === 'shell' ? ' active' : ''}`}
+              onClick={() => {
+                if (detailExpanded && serverSubTab === 'shell') {
+                  setDetailExpanded(false);
+                } else {
+                  setServerSubTab('shell');
+                  setDetailExpanded(true);
+                }
+              }}
             >
               <TerminalIcon size={12} aria-hidden="true" />
               <span>
-                {serverSubTab === 'shell' ? '收起 SSH 终端' : '打开 SSH 终端'}
+                {detailExpanded && serverSubTab === 'shell'
+                  ? '收起 SSH 终端'
+                  : '打开 SSH 终端'}
               </span>
             </button>
             <button
@@ -464,155 +514,188 @@ export const ServersView: React.FC = () => {
           </div>
         </div>
 
-        <div className="server-subtabs">
-          <div className="tab-strip">
-            <button
-              type="button"
-              className={`tab-link${serverSubTab === 'services' ? ' active' : ''}`}
-              onClick={() => setServerSubTab('services')}
-            >
-              运行服务 ({selectedServer.services.length})
-            </button>
-            <button
-              type="button"
-              className={`tab-link${serverSubTab === 'shell' ? ' active' : ''}`}
-              onClick={() => setServerSubTab('shell')}
-            >
-              SSH 终端
-            </button>
-          </div>
-          <span className="server-subtabs-hint">
-            {serverSubTab === 'shell'
-              ? '交互式 PTY 会话保活（切 Tab 不断连 · 输出可预填至 AI）'
-              : '支持按具体服务行安全重载或拉取日志'}
-          </span>
-        </div>
-
         <div
-          className="server-terminal-stage"
-          style={{ display: serverSubTab === 'shell' ? 'flex' : 'none' }}
+          className={`server-detail-drawer${
+            detailExpanded ? ' expanded' : ' collapsed'
+          }`}
         >
-          {activeTerminals.map((srv) => {
-            const isVis =
-              activeView === 'servers' &&
-              serverSubTab === 'shell' &&
-              srv.id === selectedServer.id;
-            return (
-              <div
-                key={srv.id}
-                className="server-terminal-slot"
-                style={{ display: isVis ? 'flex' : 'none' }}
-              >
-                <SshTerminal server={srv} visible={isVis} />
+          <div
+            className="server-detail-body"
+            style={{ display: detailExpanded ? 'flex' : 'none' }}
+          >
+            <div className="server-subtabs">
+              <div className="tab-strip">
+                <button
+                  type="button"
+                  className={`tab-link${serverSubTab === 'services' ? ' active' : ''}`}
+                  onClick={() => setServerSubTab('services')}
+                >
+                  运行服务 ({selectedServer.services.length})
+                </button>
+                <button
+                  type="button"
+                  className={`tab-link${serverSubTab === 'shell' ? ' active' : ''}`}
+                  onClick={() => setServerSubTab('shell')}
+                >
+                  SSH 终端
+                </button>
               </div>
-            );
-          })}
-        </div>
+              <span className="server-subtabs-hint">
+                {serverSubTab === 'shell'
+                  ? '交互式 PTY 会话保活（切 Tab / 收起不断连 · 输出可预填至 AI）'
+                  : '支持按具体服务行安全重载或拉取日志'}
+              </span>
+            </div>
 
-        <div
-          className="server-services-stage"
-          style={{ display: serverSubTab === 'services' ? 'block' : 'none' }}
-        >
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th style={{ width: '28%', paddingLeft: 0 }}>进程名称</th>
-                <th style={{ width: '16%' }}>监听端口</th>
-                <th style={{ width: '16%' }}>运行时长</th>
-                <th style={{ width: '14%' }}>状态</th>
-                <th style={{ width: '26%', paddingRight: 0, textAlign: 'right' }}>
-                  操作
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {selectedServer.services.length > 0 ? (
-                selectedServer.services.map((svc) => {
-                  const dotCls =
-                    svc.status === 'ok'
-                      ? 'dot-ok'
-                      : svc.status === 'warn'
-                        ? 'dot-warn'
-                        : 'dot-err';
-                  const txtColor =
-                    svc.status === 'ok'
-                      ? 'var(--ok)'
-                      : svc.status === 'warn'
-                        ? 'var(--warn)'
-                        : 'var(--err)';
-                  const svcReloadKey = `${selectedServer.id}:${svc.name}`;
-                  const isSvcReloading = reloadingServiceKey === svcReloadKey;
-                  return (
-                    <tr key={svc.name} className="data-row">
-                      <td style={{ paddingLeft: 0 }}>
-                        <div className="row-main">
-                          <span className={`status-dot ${dotCls}`} />
-                          <span className="mono" style={{ fontSize: 12.5 }}>
-                            {svc.name}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="mono tabular" style={{ fontSize: 12 }}>
-                        {svc.listen_port}
-                      </td>
-                      <td className="tabular">{svc.uptime_label}</td>
-                      <td style={{ color: txtColor, fontWeight: 500 }}>
-                        {svc.status_text}
-                      </td>
-                      <td style={{ paddingRight: 0, textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button
-                            type="button"
-                            className="table-action-btn"
-                            disabled={isSvcReloading}
-                            onClick={() =>
-                              void reloadServerService(selectedServer.id, svc.name)
-                            }
-                          >
-                            <span className={isSvcReloading ? 'spin' : ''}>
-                              <RotateCw size={11} aria-hidden="true" />
-                            </span>
-                            <span>{isSvcReloading ? '重载中…' : '重载'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="table-action-btn"
-                            onClick={() => {
-                              setAiScope({
-                                type: 'single',
-                                server_id: selectedServer.id,
-                              });
-                              setAiOpen(true);
-                              const logPrompt =
-                                svc.listen_port === 'container'
-                                  ? `请查看 ${selectedServer.name} 上 Docker 容器「${svc.name}」的最近日志（该服务为 Docker 容器，请优先使用 docker logs --tail 80 ${svc.name}，切勿使用 journalctl/systemctl）并分析异常原因。`
-                                  : `请查看 ${selectedServer.name} 上服务「${svc.name}」（监听 ${svc.listen_port}）的最近错误与启动日志（优先使用 journalctl -u ${svc.name} -n 80 --no-pager）并分析异常原因。`;
-                              void sendAiPrompt(logPrompt);
-                            }}
-                          >
-                            查日志
-                          </button>
-                        </div>
+            <div
+              className="server-terminal-stage"
+              style={{ display: serverSubTab === 'shell' ? 'flex' : 'none' }}
+            >
+              {activeTerminals.map((srv) => {
+                const isVis =
+                  activeView === 'servers' &&
+                  detailExpanded &&
+                  serverSubTab === 'shell' &&
+                  srv.id === selectedServer.id;
+                return (
+                  <div
+                    key={srv.id}
+                    className="server-terminal-slot"
+                    style={{ display: isVis ? 'flex' : 'none' }}
+                  >
+                    <SshTerminal server={srv} visible={isVis} />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              className="server-services-stage"
+              style={{ display: serverSubTab === 'services' ? 'block' : 'none' }}
+            >
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '28%', paddingLeft: 0 }}>进程名称</th>
+                    <th style={{ width: '16%' }}>监听端口</th>
+                    <th style={{ width: '16%' }}>运行时长</th>
+                    <th style={{ width: '14%' }}>状态</th>
+                    <th style={{ width: '26%', paddingRight: 0, textAlign: 'right' }}>
+                      操作
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedServer.services.length > 0 ? (
+                    selectedServer.services.map((svc) => {
+                      const dotCls =
+                        svc.status === 'ok'
+                          ? 'dot-ok'
+                          : svc.status === 'warn'
+                            ? 'dot-warn'
+                            : 'dot-err';
+                      const txtColor =
+                        svc.status === 'ok'
+                          ? 'var(--ok)'
+                          : svc.status === 'warn'
+                            ? 'var(--warn)'
+                            : 'var(--err)';
+                      const svcReloadKey = `${selectedServer.id}:${svc.name}`;
+                      const isSvcReloading = reloadingServiceKey === svcReloadKey;
+                      return (
+                        <tr key={svc.name} className="data-row">
+                          <td style={{ paddingLeft: 0 }}>
+                            <div className="row-main">
+                              <span className={`status-dot ${dotCls}`} />
+                              <span className="mono" style={{ fontSize: 12.5 }}>
+                                {svc.name}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="mono tabular" style={{ fontSize: 12 }}>
+                            {svc.listen_port}
+                          </td>
+                          <td className="tabular">{svc.uptime_label}</td>
+                          <td style={{ color: txtColor, fontWeight: 500 }}>
+                            {svc.status_text}
+                          </td>
+                          <td style={{ paddingRight: 0, textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: 6 }}>
+                              <button
+                                type="button"
+                                className="table-action-btn"
+                                disabled={isSvcReloading}
+                                onClick={() =>
+                                  void reloadServerService(selectedServer.id, svc.name)
+                                }
+                              >
+                                <span className={isSvcReloading ? 'spin' : ''}>
+                                  <RotateCw size={11} aria-hidden="true" />
+                                </span>
+                                <span>{isSvcReloading ? '重载中…' : '重载'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="table-action-btn"
+                                onClick={() => {
+                                  setAiScope({
+                                    type: 'single',
+                                    server_id: selectedServer.id,
+                                  });
+                                  setAiOpen(true);
+                                  const logPrompt =
+                                    svc.listen_port === 'container'
+                                      ? `请查看 ${selectedServer.name} 上 Docker 容器「${svc.name}」的最近日志（该服务为 Docker 容器，请优先使用 docker logs --tail 80 ${svc.name}，切勿使用 journalctl/systemctl）并分析异常原因。`
+                                      : `请查看 ${selectedServer.name} 上服务「${svc.name}」（监听 ${svc.listen_port}）的最近错误与启动日志（优先使用 journalctl -u ${svc.name} -n 80 --no-pager）并分析异常原因。`;
+                                  void sendAiPrompt(logPrompt);
+                                }}
+                              >
+                                查日志
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        style={{
+                          textAlign: 'center',
+                          color: 'var(--ink-muted)',
+                          padding: '20px 12px',
+                        }}
+                      >
+                        当前主机未检测到受管 systemd / Docker 服务，可点击「刷新遥测」或打开 SSH 终端排查。
                       </td>
                     </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td
-                    colSpan={5}
-                    style={{
-                      textAlign: 'center',
-                      color: 'var(--ink-muted)',
-                      padding: '20px 12px',
-                    }}
-                  >
-                    当前主机未检测到受管 systemd / Docker 服务，可点击「刷新遥测」或打开 SSH 终端排查。
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="drawer-pull-bar">
+            <button
+              type="button"
+              className="drawer-pull-pill"
+              aria-expanded={detailExpanded}
+              title={
+                detailExpanded
+                  ? '收起运行服务与 SSH 终端面板'
+                  : '展开运行服务与 SSH 终端面板'
+              }
+              onClick={() => setDetailExpanded((v) => !v)}
+            >
+              <TripleChevronIcon direction={detailExpanded ? 'up' : 'down'} />
+              <span>
+                {detailExpanded
+                  ? `收起${serverSubTab === 'shell' ? ' SSH 终端' : '服务列表'}`
+                  : `展开运行服务 (${selectedServer.services.length}) · SSH 终端`}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
     </>
