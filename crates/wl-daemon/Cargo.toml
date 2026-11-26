@@ -1,0 +1,17 @@
+[package]
+name = "wl-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal privileged TUN/proxy daemon and crash-safe network Watchdog for Wayline"
+
+[[bin]]
+name = "wl-daemon"
+path = "src/main.rs"
+
+[dependencies]
+wl-ipc-proto = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal", "fs"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }

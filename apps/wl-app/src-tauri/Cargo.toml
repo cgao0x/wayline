@@ -1,0 +1,39 @@
+[package]
+name = "wl-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wayline Desktop Tauri v2 shell, IPC command registry, system tray, and specta TypeScript bindings"
+
+[lib]
+name = "wl_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+wl-core = { workspace = true }
+wl-ipc-proto = { workspace = true }
+wl-net = { workspace = true }
+wl-ssh = { workspace = true }
+wl-ai = { workspace = true }
+wl-sync = { workspace = true }
+tauri = { workspace = true }
+specta = { workspace = true }
+tauri-specta = { workspace = true }
+specta-typescript = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

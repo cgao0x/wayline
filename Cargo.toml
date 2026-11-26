@@ -1,14 +1,14 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/ot-ipc-proto",
-    "crates/ot-core",
-    "crates/ot-net",
-    "crates/ot-daemon",
-    "crates/ot-ssh",
-    "crates/ot-ai",
-    "crates/ot-sync",
-    "apps/ot-app/src-tauri",
+    "crates/wl-ipc-proto",
+    "crates/wl-core",
+    "crates/wl-net",
+    "crates/wl-daemon",
+    "crates/wl-ssh",
+    "crates/wl-ai",
+    "crates/wl-sync",
+    "apps/wl-app/src-tauri",
 ]
 
 [workspace.package]
@@ -64,12 +64,12 @@ tauri-specta = { version = "2.0.0-rc.21", features = ["derive", "typescript"] }
 specta-typescript = "0.0.9"
 
 # Internal workspace crates
-ot-ipc-proto = { path = "crates/ot-ipc-proto" }
-ot-core = { path = "crates/ot-core" }
-ot-net = { path = "crates/ot-net" }
-ot-ssh = { path = "crates/ot-ssh" }
-ot-ai = { path = "crates/ot-ai" }
-ot-sync = { path = "crates/ot-sync" }
+wl-ipc-proto = { path = "crates/wl-ipc-proto" }
+wl-core = { path = "crates/wl-core" }
+wl-net = { path = "crates/wl-net" }
+wl-ssh = { path = "crates/wl-ssh" }
+wl-ai = { path = "crates/wl-ai" }
+wl-sync = { path = "crates/wl-sync" }
 
 [profile.release]
 lto = "thin"

@@ -1,0 +1,24 @@
+[package]
+name = "wl-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "tree-sitter-bash Fail-Closed AST classifier, multi-provider SSE adapter, and Canary approval orchestrator"
+
+[dependencies]
+wl-core = { workspace = true }
+wl-ssh = { workspace = true }
+wl-sync = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+futures-util = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-bash = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+rand = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }

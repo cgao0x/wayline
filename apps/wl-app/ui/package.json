@@ -1,0 +1,35 @@
+{
+  "name": "wl-app-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "bun ./node_modules/vite/bin/vite.js",
+    "build": "bun ./node_modules/typescript/bin/tsc --noEmit && bun ./node_modules/vite/bin/vite.js build",
+    "typecheck": "bun ./node_modules/typescript/bin/tsc --noEmit",
+    "preview": "bun ./node_modules/vite/bin/vite.js preview"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "latest",
+    "@radix-ui/react-select": "latest",
+    "@radix-ui/react-switch": "latest",
+    "@radix-ui/react-tooltip": "latest",
+    "@tanstack/react-virtual": "latest",
+    "@tauri-apps/api": "^2",
+    "@xterm/addon-fit": "latest",
+    "@xterm/xterm": "latest",
+    "cmdk": "latest",
+    "lucide-react": "latest",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-resizable-panels": "latest",
+    "zustand": "^5"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "latest",
+    "typescript": "^5.8.0",
+    "vite": "^8.0.0"
+  }
+}

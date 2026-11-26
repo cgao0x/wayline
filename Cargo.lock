@@ -2886,151 +2886,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
-name = "ot-ai"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "futures-util",
- "hex",
- "ot-core",
- "ot-ssh",
- "ot-sync",
- "rand 0.8.8",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "tree-sitter",
- "tree-sitter-bash",
- "uuid",
-]
-
-[[package]]
-name = "ot-app"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "gtk",
- "ot-ai",
- "ot-core",
- "ot-ipc-proto",
- "ot-net",
- "ot-ssh",
- "ot-sync",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "specta",
- "specta-typescript",
- "tauri",
- "tauri-build",
- "tauri-specta",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "ot-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "specta",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "ot-daemon"
-version = "0.1.0"
-dependencies = [
- "ot-ipc-proto",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ot-ipc-proto"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "ot-net"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "futures-util",
- "hex",
- "ot-core",
- "ot-ipc-proto",
- "rand 0.8.8",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "ot-ssh"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "hex",
- "ot-core",
- "ot-net",
- "ot-sync",
- "rand 0.8.8",
- "russh",
- "russh-keys",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "ot-sync"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "base64 0.22.1",
- "chacha20poly1305",
- "chrono",
- "keyring",
- "ot-core",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "tracing",
- "zeroize",
-]
-
-[[package]]
 name = "p256"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6343,6 +6198,151 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "wl-ai"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "hex",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tree-sitter",
+ "tree-sitter-bash",
+ "uuid",
+ "wl-core",
+ "wl-ssh",
+ "wl-sync",
+]
+
+[[package]]
+name = "wl-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gtk",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "specta",
+ "specta-typescript",
+ "tauri",
+ "tauri-build",
+ "tauri-specta",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "wl-ai",
+ "wl-core",
+ "wl-ipc-proto",
+ "wl-net",
+ "wl-ssh",
+ "wl-sync",
+]
+
+[[package]]
+name = "wl-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "specta",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "wl-daemon"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wl-ipc-proto",
+]
+
+[[package]]
+name = "wl-ipc-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "wl-net"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hex",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wl-core",
+ "wl-ipc-proto",
+]
+
+[[package]]
+name = "wl-ssh"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "rand 0.8.8",
+ "russh",
+ "russh-keys",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wl-core",
+ "wl-net",
+ "wl-sync",
+ "zeroize",
+]
+
+[[package]]
+name = "wl-sync"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "chrono",
+ "keyring",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "tracing",
+ "wl-core",
+ "zeroize",
+]
 
 [[package]]
 name = "writeable"

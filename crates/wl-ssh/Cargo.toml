@@ -1,0 +1,25 @@
+[package]
+name = "wl-ssh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "russh async connection pool with TOFU known_hosts, PTY 16KB ring buffer, telemetry collector, and 5-step dual-path deployer"
+
+[dependencies]
+wl-core = { workspace = true }
+wl-net = { workspace = true }
+wl-sync = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+russh = { workspace = true }
+russh-keys = { workspace = true }
+async-trait = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true }
+rand = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+zeroize = { workspace = true }
+tracing = { workspace = true }

@@ -1,0 +1,23 @@
+[package]
+name = "wl-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Mihomo safe YAML compiler, UDS/NamedPipe control client, wl-daemon JSON-RPC client, and network diagnostics"
+
+[dependencies]
+wl-core = { workspace = true }
+wl-ipc-proto = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "rt", "macros", "fs"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+reqwest = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+rand = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+futures-util = { workspace = true }
