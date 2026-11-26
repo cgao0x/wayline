@@ -214,12 +214,7 @@ pub fn run() {
         .on_window_event(move |win, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 let is_quitting = quit_window.load(Ordering::SeqCst);
-                let keepalive = win
-                    .app_handle()
-                    .try_state::<AppState>()
-                    .map(|s| s.heartbeat_ctrl.keepalive_on_exit())
-                    .unwrap_or(false);
-                if keepalive && !is_quitting {
+                if !is_quitting {
                     let _ = win.hide();
                     api.prevent_close();
                 }
@@ -286,6 +281,7 @@ fn setup_system_tray(
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray_show" => {
                 if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
                     let _ = win.show();
                     let _ = win.set_focus();
                 }
@@ -337,6 +333,7 @@ fn setup_system_tray(
             {
                 let app = tray.app_handle();
                 if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
                     let _ = win.show();
                     let _ = win.set_focus();
                 }
