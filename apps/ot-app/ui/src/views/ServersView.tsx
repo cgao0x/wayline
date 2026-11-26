@@ -1,61 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   Activity,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Pencil,
   Plus,
   RefreshCw,
   RotateCw,
-  Search,
   Server,
   Terminal as TerminalIcon,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/i18n';
 import { SshTerminal } from '@/components/SshTerminal';
 import '@/styles/views.css';
-
-const TripleChevronIcon: React.FC<{ direction: 'up' | 'down' }> = ({
-  direction,
-}) => (
-  <svg
-    className={`triple-chevron ${direction === 'up' ? 'is-up' : 'is-down'}`}
-    width="14"
-    height="14"
-    viewBox="0 0 16 16"
-    fill="none"
-    aria-hidden="true"
-  >
-    <path
-      d="M4.25 3.25L8 6.5L11.75 3.25"
-      stroke="currentColor"
-      strokeWidth="1.55"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      opacity="0.42"
-    />
-    <path
-      d="M4.25 6.75L8 10L11.75 6.75"
-      stroke="currentColor"
-      strokeWidth="1.55"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      opacity="0.72"
-    />
-    <path
-      d="M4.25 10.25L8 13.5L11.75 10.25"
-      stroke="currentColor"
-      strokeWidth="1.65"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
 
 export const ServersView: React.FC = () => {
   const activeView = useAppStore((s) => s.activeView);
@@ -65,7 +24,6 @@ export const ServersView: React.FC = () => {
   const reloadingServiceKey = useAppStore((s) => s.reloadingServiceKey);
   const refreshingServerId = useAppStore((s) => s.refreshingServerId);
 
-  const setSelectedServerId = useAppStore((s) => s.setSelectedServerId);
   const setServerSubTab = useAppStore((s) => s.setServerSubTab);
   const setAiScope = useAppStore((s) => s.setAiScope);
   const setAiOpen = useAppStore((s) => s.setAiOpen);
@@ -79,41 +37,17 @@ export const ServersView: React.FC = () => {
   const { t } = useI18n();
 
   const [mountedTerminalIds, setMountedTerminalIds] = useState<string[]>([]);
-  const [hostSearch, setHostSearch] = useState('');
-  const [listCollapsed, setListCollapsed] = useState(false);
-  const [detailExpanded, setDetailExpanded] = useState(false);
 
   const selectedServer =
     servers.find((s) => s.id === selectedServerId) ?? servers[0] ?? null;
 
-  const filteredServers = useMemo(() => {
-    const q = hostSearch.trim().toLowerCase();
-    if (!q) return servers;
-    return servers.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.host.toLowerCase().includes(q) ||
-        s.region.toLowerCase().includes(q) ||
-        s.os_name.toLowerCase().includes(q) ||
-        s.spec.toLowerCase().includes(q)
-    );
-  }, [servers, hostSearch]);
-
   useEffect(() => {
-    if (detailExpanded && serverSubTab === 'shell' && selectedServer) {
+    if (serverSubTab === 'shell' && selectedServer) {
       setMountedTerminalIds((prev) =>
         prev.includes(selectedServer.id) ? prev : [...prev, selectedServer.id]
       );
     }
-  }, [detailExpanded, serverSubTab, selectedServer]);
-
-  const onlineCount = servers.filter((s) => s.status !== 'offline').length;
-  const avgLoad =
-    servers.length > 0
-      ? (
-          servers.reduce((acc, s) => acc + s.load_1m, 0) / servers.length
-        ).toFixed(2)
-      : '0.00';
+  }, [serverSubTab, selectedServer]);
 
   const handleCopySsh = async (
     username: string,
@@ -155,235 +89,13 @@ export const ServersView: React.FC = () => {
   const isRefreshing = refreshingServerId === selectedServer.id;
   const activeTerminals = servers.filter((s) => mountedTerminalIds.includes(s.id));
 
-  const selectHost = (serverId: string) => {
-    setSelectedServerId(serverId);
-    setAiScope({ type: 'single', server_id: serverId });
-  };
-
-  const handleHostRowKeyDown = (
-    e: React.KeyboardEvent<HTMLDivElement>,
-    idx: number,
-    serverId: string
-  ) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      selectHost(serverId);
-    } else if (e.key === 'ArrowDown' && idx + 1 < filteredServers.length) {
-      e.preventDefault();
-      selectHost(filteredServers[idx + 1].id);
-    } else if (e.key === 'ArrowUp' && idx - 1 >= 0) {
-      e.preventDefault();
-      selectHost(filteredServers[idx - 1].id);
-    }
-  };
-
   return (
-    <>
-      <div
-        className={`server-list-panel${
-          listCollapsed ? ' list-collapsed' : ''
-        }${
-          !detailExpanded
-            ? ' expanded-list'
-            : serverSubTab === 'shell'
-              ? ' compact'
-              : ''
-        }`}
-      >
-        <div className="server-list-head">
-          <div className="server-list-head-left">
-            <span className="server-list-heading">
-              {t('servers.hostList')} ({filteredServers.length}
-              {hostSearch.trim() ? `/${servers.length}` : ''})
-            </span>
-            <span className="server-list-summary tabular">
-              {t('servers.fleetSummary', {
-                online: onlineCount,
-                total: servers.length,
-                load: avgLoad,
-              })}
-            </span>
-          </div>
-
-          <div className="server-list-head-right">
-            <div className="server-list-search">
-              <Search
-                size={12}
-                className="server-list-search-icon"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                className="server-list-search-input"
-                placeholder={t('servers.searchPlaceholder')}
-                aria-label={t('servers.searchPlaceholder')}
-                spellCheck={false}
-                autoComplete="off"
-                value={hostSearch}
-                onChange={(e) => {
-                  setHostSearch(e.target.value);
-                  if (listCollapsed) setListCollapsed(false);
-                }}
-              />
-              {hostSearch && (
-                <button
-                  type="button"
-                  className="server-list-search-clear"
-                  aria-label={t('routes.clearFilter')}
-                  onClick={() => setHostSearch('')}
-                >
-                  <X size={11} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact"
-              aria-expanded={!listCollapsed}
-              onClick={() => setListCollapsed((v) => !v)}
-            >
-              {listCollapsed ? (
-                <ChevronDown size={12} aria-hidden="true" />
-              ) : (
-                <ChevronUp size={12} aria-hidden="true" />
-              )}
-              <span>
-                {listCollapsed
-                  ? t('servers.expandList', { count: servers.length })
-                  : t('servers.collapseList')}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {!listCollapsed && (
-          <div
-            className="server-list-scroll"
-            role="listbox"
-            aria-label="云端主机列表"
-          >
-            {filteredServers.length > 0 ? (
-              filteredServers.map((s, idx) => {
-                const isSel = s.id === selectedServer.id;
-                const dotCls =
-                  s.status === 'ok'
-                    ? 'dot-ok'
-                    : s.status === 'warn'
-                      ? 'dot-warn'
-                      : 'dot-err';
-                const rowMemGb = (s.mem_used_mb / 1024).toFixed(1);
-                const rowMemTotalGb = (s.mem_total_mb / 1024).toFixed(0);
-                return (
-                  <div
-                    key={s.id}
-                    role="option"
-                    aria-selected={isSel}
-                    tabIndex={0}
-                    data-server-id={s.id}
-                    className={`server-list-row${isSel ? ' active' : ''}`}
-                    title={`${s.name} · ${s.os_name} (${s.username}@${s.host}:${s.port})`}
-                    onClick={() => selectHost(s.id)}
-                    onKeyDown={(e) => handleHostRowKeyDown(e, idx, s.id)}
-                  >
-                    <div className="server-list-cell-main">
-                      <span className={`status-dot ${dotCls}`} aria-hidden="true" />
-                      <span className="server-list-name">{s.name}</span>
-                      {(s.region || s.spec) && (
-                        <span className="server-list-spec">
-                          {[s.region, s.spec].filter(Boolean).join(' · ')}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="server-list-endpoint mono">
-                      {s.username}@{s.host}:{s.port}
-                    </div>
-
-                    <div className="server-list-metrics mono">
-                      <span
-                        className={`server-list-metric-badge${s.cpu_pct > 65 ? ' warn' : ''}`}
-                      >
-                        CPU {s.cpu_pct}%
-                      </span>
-                      <span className="server-list-metric-badge">
-                        {rowMemGb}/{rowMemTotalGb}G
-                      </span>
-                      <span
-                        className={`server-list-metric-badge${s.load_1m > 4 ? ' warn' : ''}`}
-                      >
-                        L {s.load_1m.toFixed(2)}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="server-list-row-ssh"
-                      aria-label={`打开 ${s.name} 的 SSH 终端`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        selectHost(s.id);
-                        setServerSubTab('shell');
-                        setDetailExpanded(true);
-                      }}
-                    >
-                      <TerminalIcon size={11} aria-hidden="true" />
-                      <span>{t('servers.rowTermBtn')}</span>
-                    </button>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="server-list-empty">
-                <span>{t('servers.noMatch', { query: hostSearch })}</span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-compact"
-                  onClick={() => setHostSearch('')}
-                >
-                  {t('routes.clearFilter')}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div
-        className={`servers-workspace ${
-          detailExpanded ? 'is-expanded' : 'is-docked'
-        } ${
-          detailExpanded && serverSubTab === 'shell' ? 'is-shell' : 'is-services'
-        }`}
-      >
-        <div className="drawer-pull-bar">
-          <button
-            type="button"
-            className="drawer-pull-pill"
-            aria-expanded={detailExpanded}
-            title={
-              detailExpanded
-                ? serverSubTab === 'shell'
-                  ? t('servers.drawerHideShell')
-                  : t('servers.drawerHideServices')
-                : t('servers.drawerExpand', { count: selectedServer.services.length })
-            }
-            onClick={() => setDetailExpanded((v) => !v)}
-          >
-            <TripleChevronIcon direction={detailExpanded ? 'down' : 'up'} />
-            <span>
-              {detailExpanded
-                ? serverSubTab === 'shell'
-                  ? t('servers.drawerHideShell')
-                  : t('servers.drawerHideServices')
-                : t('servers.drawerExpand', {
-                    count: selectedServer.services.length,
-                  })}
-            </span>
-          </button>
-        </div>
-
-        <div className="inspector-head-compact">
+    <div
+      className={`servers-workspace ${
+        serverSubTab === 'shell' ? 'is-shell' : 'is-services'
+      }`}
+    >
+      <div className="inspector-head-compact">
           <div className="inspector-head-left">
             <h2 className="inspector-title">
               <Server size={15} aria-hidden="true" />
@@ -435,19 +147,14 @@ export const ServersView: React.FC = () => {
             </button>
             <button
               type="button"
-              className={`btn btn-ghost btn-compact${detailExpanded && serverSubTab === 'shell' ? ' active' : ''}`}
-              onClick={() => {
-                if (detailExpanded && serverSubTab === 'shell') {
-                  setDetailExpanded(false);
-                } else {
-                  setServerSubTab('shell');
-                  setDetailExpanded(true);
-                }
-              }}
+              className={`btn btn-ghost btn-compact${serverSubTab === 'shell' ? ' active' : ''}`}
+              onClick={() =>
+                setServerSubTab(serverSubTab === 'shell' ? 'services' : 'shell')
+              }
             >
               <TerminalIcon size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>
-                {detailExpanded && serverSubTab === 'shell'
+                {serverSubTab === 'shell'
                   ? t('servers.hideSsh')
                   : t('servers.openSsh')}
               </span>
@@ -557,11 +264,8 @@ export const ServersView: React.FC = () => {
           </div>
         </div>
 
-        <div
-          className="server-detail-body"
-          style={{ display: detailExpanded ? 'flex' : 'none' }}
-        >
-            <div className="server-subtabs">
+        <div className="server-detail-body">
+          <div className="server-subtabs">
               <div className="tab-strip">
                 <button
                   type="button"
@@ -592,7 +296,6 @@ export const ServersView: React.FC = () => {
               {activeTerminals.map((srv) => {
                 const isVis =
                   activeView === 'servers' &&
-                  detailExpanded &&
                   serverSubTab === 'shell' &&
                   srv.id === selectedServer.id;
                 return (
@@ -718,6 +421,5 @@ export const ServersView: React.FC = () => {
             </div>
         </div>
       </div>
-    </>
   );
 };

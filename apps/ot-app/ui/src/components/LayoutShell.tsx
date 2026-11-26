@@ -410,6 +410,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     key={srv.id}
                     type="button"
                     className={`pinned-server${isActive ? ' active' : ''}`}
+                    title={`${srv.name} · ${srv.username}@${srv.host}:${srv.port} (load ${srv.load_1m.toFixed(2)})`}
                     onClick={() => {
                       setSelectedServerId(srv.id);
                       setAiScope({ type: 'single', server_id: srv.id });
