@@ -256,7 +256,6 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       </header>
 
       <main className="workspace-body">{children}</main>
-      <ToastHost scope="main" />
     </div>
   );
 
@@ -669,6 +668,8 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               </button>
             </div>
           </div>
+
+          <ToastHost scope="main" />
 
           <div className="main-split-area">
             {/* Pane 2 + Pane 3: Resizable Center Workspace & Collapsible AI Sidecar */}

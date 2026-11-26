@@ -5,7 +5,8 @@ import { type ToastScope, useAppStore } from '@/store/useAppStore';
 export const ToastHost: React.FC<{ scope?: ToastScope }> = ({ scope = 'main' }) => {
   const toasts = useAppStore((s) => s.toasts);
   const dismissToast = useAppStore((s) => s.dismissToast);
-  const visibleToasts = toasts.filter((t) => t.scope === scope).slice(-2);
+  const maxVisible = scope === 'main' ? -1 : -2;
+  const visibleToasts = toasts.filter((t) => t.scope === scope).slice(maxVisible);
 
   if (visibleToasts.length === 0) return null;
 
