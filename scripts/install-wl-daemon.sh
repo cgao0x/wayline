@@ -6,28 +6,28 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     echo "Please run with sudo: sudo $0 --uninstall" >&2
     exit 1
   fi
-  systemctl disable --now ot-daemon.service 2>/dev/null || true
-  rm -f /etc/systemd/system/ot-daemon.service /usr/local/bin/ot-daemon
+  systemctl disable --now wl-daemon.service 2>/dev/null || true
+  rm -f /etc/systemd/system/wl-daemon.service /usr/local/bin/wl-daemon
   systemctl daemon-reload
-  echo "ot-daemon uninstalled."
+  echo "wl-daemon uninstalled."
   exit 0
 fi
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-  echo "Please run with sudo: sudo $0 [path-to-ot-daemon]" >&2
+  echo "Please run with sudo: sudo $0 [path-to-wl-daemon]" >&2
   exit 1
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-DAEMON_SRC="${1:-$REPO_ROOT/target/release/ot-daemon}"
+DAEMON_SRC="${1:-$REPO_ROOT/target/release/wl-daemon}"
 
 if [[ ! -f "$DAEMON_SRC" ]]; then
-  echo "ot-daemon binary not found at: $DAEMON_SRC" >&2
+  echo "wl-daemon binary not found at: $DAEMON_SRC" >&2
   exit 1
 fi
 
-MIHOMO_BIN="${OPENTRUTH_MIHOMO_BIN:-}"
+MIHOMO_BIN="${WAYLINE_MIHOMO_BIN:-}"
 if [[ -z "$MIHOMO_BIN" ]]; then
   for candidate in \
     "$REPO_ROOT/target/release/mihomo" \
@@ -47,33 +47,33 @@ if [[ -z "$MIHOMO_BIN" ]]; then
   exit 1
 fi
 
-TARGET_UID="${OPENTRUTH_ALLOWED_UID:-${SUDO_UID:-${PKEXEC_UID:-1000}}}"
+TARGET_UID="${WAYLINE_ALLOWED_UID:-${SUDO_UID:-${PKEXEC_UID:-1000}}}"
 
-install -Dm755 "$DAEMON_SRC" /usr/local/bin/ot-daemon
-mkdir -p /etc/systemd/system /var/lib/opentruth
+install -Dm755 "$DAEMON_SRC" /usr/local/bin/wl-daemon
+mkdir -p /etc/systemd/system /var/lib/wayline
 
-cat > /etc/systemd/system/ot-daemon.service <<EOF
+cat > /etc/systemd/system/wl-daemon.service <<EOF
 [Unit]
-Description=OpenTruth Privileged Network Watchdog Daemon
+Description=Wayline Privileged Network Watchdog Daemon
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/ot-daemon
+ExecStart=/usr/local/bin/wl-daemon
 Restart=on-failure
 RestartSec=2s
-RuntimeDirectory=opentruth
+RuntimeDirectory=wayline
 RuntimeDirectoryMode=0755
-StateDirectory=opentruth
-Environment=OPENTRUTH_DAEMON_IPC=/run/opentruth/daemon.sock
-Environment=OPENTRUTH_ALLOWED_UID=${TARGET_UID}
-Environment=OPENTRUTH_MIHOMO_BIN=${MIHOMO_BIN}
+StateDirectory=wayline
+Environment=WAYLINE_DAEMON_IPC=/run/wayline/daemon.sock
+Environment=WAYLINE_ALLOWED_UID=${TARGET_UID}
+Environment=WAYLINE_MIHOMO_BIN=${MIHOMO_BIN}
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now ot-daemon.service
-echo "ot-daemon.service installed and started (UID=${TARGET_UID}, mihomo=${MIHOMO_BIN})."
+systemctl enable --now wl-daemon.service
+echo "wl-daemon.service installed and started (UID=${TARGET_UID}, mihomo=${MIHOMO_BIN})."

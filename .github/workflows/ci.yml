@@ -1,4 +1,4 @@
-name: OpenTruth CI
+name: Wayline CI
 
 on:
   push:
@@ -25,14 +25,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Frontend typecheck and build
-        working-directory: apps/ot-app/ui
+        working-directory: apps/wl-app/ui
         run: |
           bun install --frozen-lockfile || bun install
           bun run typecheck
           bun run build
 
       - name: Run Rust workspace unit tests
-        run: cargo test -p ot-ipc-proto -p ot-core -p ot-net -p ot-ai -p ot-ssh -p ot-sync
+        run: cargo test -p wl-ipc-proto -p wl-core -p wl-net -p wl-ai -p wl-ssh -p wl-sync
 
   build-desktop:
     name: Build Desktop (${{ matrix.os }})
@@ -42,11 +42,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            artifact: opentruth-linux-x86_64
+            artifact: wayline-linux-x86_64
           - os: macos-latest
-            artifact: opentruth-macos-universal
+            artifact: wayline-macos-universal
           - os: windows-latest
-            artifact: opentruth-windows-x86_64
+            artifact: wayline-windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -73,28 +73,28 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build frontend assets
-        working-directory: apps/ot-app/ui
+        working-directory: apps/wl-app/ui
         run: |
           bun install --frozen-lockfile || bun install
           bun run build
 
       - name: Build release binaries
-        run: cargo build --release -p ot-app --features custom-protocol -p ot-daemon
+        run: cargo build --release -p wl-app --features custom-protocol -p wl-daemon
 
       - name: Collect Linux/macOS binaries
         if: matrix.os != 'windows-latest'
         run: |
           mkdir -p dist-artifacts
-          cp target/release/ot-app dist-artifacts/
-          cp target/release/ot-daemon dist-artifacts/
+          cp target/release/wl-app dist-artifacts/
+          cp target/release/wl-daemon dist-artifacts/
 
       - name: Collect Windows binaries
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
-          Copy-Item target/release/ot-app.exe dist-artifacts/
-          Copy-Item target/release/ot-daemon.exe dist-artifacts/
+          Copy-Item target/release/wl-app.exe dist-artifacts/
+          Copy-Item target/release/wl-daemon.exe dist-artifacts/
           if (Test-Path target/release/WebView2Loader.dll) {
             Copy-Item target/release/WebView2Loader.dll dist-artifacts/
           }

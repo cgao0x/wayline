@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    OpenTruth Windows development environment check & bootstrap helper.
+    Wayline Windows development environment check & bootstrap helper.
 .DESCRIPTION
     Verifies prerequisites for React UI preview (Bun/Node) and native Tauri 2 + Rust builds
     (Rustup/Cargo, MSVC C++ Build Tools, WebView2, Tauri CLI, and mihomo sidecar).
@@ -13,8 +13,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$UiDir = Join-Path $RepoRoot 'apps\ot-app\ui'
-$SidecarDir = Join-Path $RepoRoot 'apps\ot-app\src-tauri\binaries'
+$UiDir = Join-Path $RepoRoot 'apps\wl-app\ui'
+$SidecarDir = Join-Path $RepoRoot 'apps\wl-app\src-tauri\binaries'
 
 function Write-Check {
     param([string]$Name, [bool]$Ok, [string]$Detail)
@@ -25,7 +25,7 @@ function Write-Check {
     }
 }
 
-Write-Host "=== OpenTruth Dev Environment Check ===" -ForegroundColor Cyan
+Write-Host "=== Wayline Dev Environment Check ===" -ForegroundColor Cyan
 Write-Host "Workspace: $RepoRoot`n"
 
 # 1. Bun
@@ -95,6 +95,6 @@ if ($InstallUiDeps -and $bunCmd) {
 }
 
 Write-Host "`nNext steps:" -ForegroundColor Cyan
-Write-Host "  1. UI preview:  cd apps\ot-app\ui; bun install; bun run dev"
+Write-Host "  1. UI preview:  cd apps\wl-app\ui; bun install; bun run dev"
 Write-Host "  2. Rust tests:  cargo test --workspace"
-Write-Host "  3. Tauri app:   cd apps\ot-app; cargo tauri dev"
+Write-Host "  3. Tauri app:   cd apps\wl-app; cargo tauri dev"
