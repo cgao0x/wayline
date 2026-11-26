@@ -453,13 +453,26 @@
 }
 
 .settings-card .secret-input-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
   max-width: 100%;
 }
 
 .settings-card .secret-input {
-  width: clamp(240px, 32vw, 340px);
+  width: clamp(220px, 28vw, 320px);
   height: 28px;
+  flex-shrink: 0;
+}
+
+.settings-card .secret-input-row .btn {
+  width: 80px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .settings-card .audit-table-wrap {
@@ -500,10 +513,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .server-list-row,
-  .server-list-search,
-  .drawer-pull-pill,
-  .triple-chevron,
   .inspector-head-compact .ssh-chip,
   .workspace-body .virtual-route-row,
   .workspace-body .rule-row {
