@@ -357,6 +357,7 @@ export interface AppStoreState {
   benchRunning: boolean;
   benchProgress: { done: number; total: number } | null;
   benchTimedOutIds: Record<string, boolean>;
+  proxySwitching: boolean;
 
   // Servers & SSH
   servers: ServerOverview[];
@@ -424,6 +425,8 @@ export interface AppStoreState {
   // Actions — Network
   loadNetwork: () => Promise<void>;
   setConnected: (connected: boolean) => Promise<void>;
+  setSystemProxyMode: (enabled: boolean) => Promise<void>;
+  setTunQuickMode: (enabled: boolean) => Promise<void>;
   selectRoute: (routeId: string) => Promise<void>;
   setRoutingMode: (mode: RoutingMode) => Promise<void>;
   setRouteFilter: (filter: 'all' | RouteSource) => void;
@@ -520,6 +523,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   benchRunning: false,
   benchProgress: null,
   benchTimedOutIds: {},
+  proxySwitching: false,
 
   servers: [],
   selectedServerId: isTauriRuntime() ? '' : 'srv-tokyo',
@@ -840,6 +844,73 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       );
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
+    }
+  },
+
+  setSystemProxyMode: async (enabled) => {
+    if (get().proxySwitching || get().tunElevating) return;
+    set({ proxySwitching: true });
+    try {
+      if (enabled) {
+        if (get().settings?.tun_mode || get().network?.tun_enabled) {
+          const ok = await get().updateSettings({ tun_mode: false });
+          if (!ok) return;
+        }
+        if (!get().network?.connected) {
+          await get().setConnected(true);
+        }
+      } else if (get().network?.connected && !get().network?.tun_enabled) {
+        await get().setConnected(false);
+      }
+    } finally {
+      set({ proxySwitching: false });
+    }
+  },
+
+  setTunQuickMode: async (enabled) => {
+    if (get().proxySwitching || get().tunElevating) return;
+    set({ proxySwitching: true });
+    try {
+      if (!enabled) {
+        if (get().network?.connected && get().network?.tun_enabled) {
+          await get().setConnected(false);
+        }
+        await get().toggleTunMode(false);
+        return;
+      }
+
+      let handledByDaemonInstall = false;
+      if (!get().tunStatus?.ready) {
+        try {
+          const daemon = await bridge.sys_get_daemon_status();
+          if (!daemon.running && daemon.can_auto_install) {
+            await bridge.sys_install_daemon();
+            await get().updateSettings({ tun_mode: true });
+            get().pushToast(translate(get().locale, 'settings.daemonInstallOk'), 'ok');
+            handledByDaemonInstall = true;
+          }
+        } catch (err) {
+          if (err instanceof AppErrorException || err instanceof Error) {
+            // If install failed after attempting auto-install, fall through only when status probe itself is unsupported;
+            // otherwise surface the error directly via toggleTunMode / toast.
+            const msg = extractErrorMessage(err);
+            if (msg.includes('ot-daemon') || msg.includes('授权') || msg.includes('pkexec')) {
+              get().pushToast(msg, 'err');
+              return;
+            }
+          }
+        }
+      }
+
+      if (!handledByDaemonInstall) {
+        await get().toggleTunMode(true);
+      }
+
+      if (get().settings?.tun_mode === true && !get().network?.connected) {
+        await get().setConnected(true);
+      }
+    } finally {
+      set({ proxySwitching: false });
     }
   },
 
