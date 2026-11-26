@@ -163,11 +163,13 @@ function buildAiErrorMessage(
 }
 
 export type ToastTone = 'ok' | 'warn' | 'err' | 'info';
+export type ToastScope = 'main' | 'ai';
 
 export interface ToastItem {
   id: string;
   text: string;
   tone: ToastTone;
+  scope: ToastScope;
 }
 
 export interface TrafficHistory {
@@ -388,7 +390,7 @@ export interface AppStoreState {
   openEditServerModal: (srv: ServerOverview) => void;
   openDeleteServerModal: (srv: ServerOverview) => void;
   closeModal: () => void;
-  pushToast: (text: string, tone?: ToastTone) => void;
+  pushToast: (text: string, tone?: ToastTone, scope?: ToastScope) => void;
   dismissToast: (id: string) => void;
 
   // Actions — Bootstrap & Event Listeners
@@ -624,11 +626,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   closeModal: () =>
     set({ activeModal: null, editingServer: null, deletingServer: null }),
 
-  pushToast: (text, tone = 'info') => {
+  pushToast: (text, tone = 'info', scope = 'main') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    set((s) => ({
-      toasts: [...s.toasts.slice(-1), { id, text, tone }],
-    }));
+    const effectiveScope: ToastScope = scope === 'ai' && get().aiOpen ? 'ai' : 'main';
+    set((s) => {
+      const otherScope = s.toasts.filter((item) => item.scope !== effectiveScope);
+      const sameScope = s.toasts.filter((item) => item.scope === effectiveScope).slice(-1);
+      return {
+        toasts: [...otherScope, ...sameScope, { id, text, tone, scope: effectiveScope }],
+      };
+    });
     setTimeout(() => {
       get().dismissToast(id);
     }, 2800);
@@ -1163,7 +1170,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           : aiSessions[0]?.id ?? get().activeSessionId,
       });
     } catch (err) {
-      get().pushToast(extractErrorMessage(err), 'err');
+      get().pushToast(extractErrorMessage(err), 'err', 'ai');
     }
   },
 
@@ -1174,9 +1181,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         aiSessions: [sess, ...s.aiSessions],
         activeSessionId: sess.id,
       }));
-      get().pushToast('已开启新的 AI 运维会话', 'info');
+      get().pushToast('已开启新的 AI 运维会话', 'info', 'ai');
     } catch (err) {
-      get().pushToast(extractErrorMessage(err), 'err');
+      get().pushToast(extractErrorMessage(err), 'err', 'ai');
     }
   },
 
@@ -1198,7 +1205,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     if (remaining.length === 0) {
       set({ aiSessions: [] });
       await get().createNewAiSession();
-      get().pushToast('已删除历史会话并创建新会话', 'info');
+      get().pushToast('已删除历史会话并创建新会话', 'info', 'ai');
       return;
     }
 
@@ -1210,7 +1217,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       aiSessions: remaining,
       activeSessionId: nextActive,
     });
-    get().pushToast('已移除历史会话', 'info');
+    get().pushToast('已移除历史会话', 'info', 'ai');
   },
 
   setAiScope: (aiScope) => set({ aiScope }),
@@ -1278,7 +1285,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     const handleStreamEvent = (evt: AiStreamEvent) => {
       if (evt.event === 'error') {
         appendErrorToSession(evt.data.message);
-        get().pushToast(evt.data.message, 'err');
+        get().pushToast(evt.data.message, 'err', 'ai');
         return;
       }
       set((s) => ({
@@ -1305,7 +1312,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     } catch (err) {
       const msg = extractErrorMessage(err);
       appendErrorToSession(msg);
-      get().pushToast(msg, 'err');
+      get().pushToast(msg, 'err', 'ai');
       // Refresh audit logs because POLICY_FORBIDDEN writes an audit record
       void get().loadAuditLogs();
     } finally {
@@ -1340,7 +1347,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
               ),
             }));
           }
-          get().pushToast(evt.data.message, 'err');
+          get().pushToast(evt.data.message, 'err', 'ai');
           return;
         }
         set((s) => ({
@@ -1357,14 +1364,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             get().loadAuditLogs(),
           ]);
           if (evt.data.status === 'completed') {
-            get().pushToast('计划已批准并执行完成', 'ok');
+            get().pushToast('计划已批准并执行完成', 'ok', 'ai');
           } else if (evt.data.status === 'failed') {
-            get().pushToast('计划执行失败，正在整理诊断结论', 'warn');
+            get().pushToast('计划执行失败，正在整理诊断结论', 'warn', 'ai');
           }
         }
       });
     } catch (err) {
-      get().pushToast(extractErrorMessage(err), 'err');
+      get().pushToast(extractErrorMessage(err), 'err', 'ai');
     } finally {
       set({ aiStreaming: false });
     }
@@ -1384,9 +1391,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         })),
       }));
       void get().loadAuditLogs();
-      get().pushToast('已取消执行计划', 'info');
+      get().pushToast('已取消执行计划', 'info', 'ai');
     } catch (err) {
-      get().pushToast(extractErrorMessage(err), 'err');
+      get().pushToast(extractErrorMessage(err), 'err', 'ai');
     }
   },
 
@@ -1419,9 +1426,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         })),
       }));
       void get().loadAuditLogs();
-      get().pushToast('已熔断中止正在执行的任务', 'warn');
+      get().pushToast('已熔断中止正在执行的任务', 'warn', 'ai');
     } catch (err) {
-      get().pushToast(extractErrorMessage(err), 'err');
+      get().pushToast(extractErrorMessage(err), 'err', 'ai');
     }
   },
 

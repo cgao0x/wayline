@@ -256,7 +256,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       </header>
 
       <main className="workspace-body">{children}</main>
-      <ToastHost />
+      <ToastHost scope="main" />
     </div>
   );
 

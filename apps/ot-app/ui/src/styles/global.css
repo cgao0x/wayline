@@ -154,11 +154,22 @@ textarea:focus-visible {
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.97);
+    transform: translateY(-6px) scale(0.97);
   }
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-in-center {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -3257,20 +3268,35 @@ select.field-input {
   color: var(--ink-muted);
 }
 
-/* Toast Notifications (Sonner-style Bottom-Right Frosted Pill) */
+/* Toast Notifications (Main: Top-Center below header; AI: Centered inside AI Sidecar) */
 .toast-host {
   position: absolute;
-  top: auto;
-  bottom: 14px;
-  right: 16px;
-  left: auto;
-  transform: none;
   z-index: 60;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 6px;
   pointer-events: none;
+}
+
+.toast-host-main {
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+}
+
+.toast-host-ai {
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(100% - 28px);
+  max-width: 312px;
+}
+
+.toast-host-ai .toast-msg {
+  max-width: 100%;
+  animation: toast-in-center var(--dur-base) var(--ease-out-quint);
 }
 
 .toast-msg,
@@ -3502,10 +3528,9 @@ select.field-input {
     padding: 10px 12px;
   }
 
-  .toast-host {
-    top: auto;
-    bottom: 12px;
-    right: 12px;
+  .toast-host-main {
+    top: 52px;
+    max-width: calc(100% - 24px);
   }
 }
 

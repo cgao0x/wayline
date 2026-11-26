@@ -1,16 +1,20 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, Check, Info, X } from 'lucide-react';
-import { useAppStore } from '@/store/useAppStore';
+import { type ToastScope, useAppStore } from '@/store/useAppStore';
 
-export const ToastHost: React.FC = () => {
+export const ToastHost: React.FC<{ scope?: ToastScope }> = ({ scope = 'main' }) => {
   const toasts = useAppStore((s) => s.toasts);
   const dismissToast = useAppStore((s) => s.dismissToast);
-  const visibleToasts = toasts.slice(-2);
+  const visibleToasts = toasts.filter((t) => t.scope === scope).slice(-2);
 
   if (visibleToasts.length === 0) return null;
 
   return (
-    <div className="toast-host" aria-live="polite">
+    <div
+      className={`toast-host toast-host-${scope}`}
+      data-testid={`toast-host-${scope}`}
+      aria-live="polite"
+    >
       {visibleToasts.map((t) => {
         const Icon =
           t.tone === 'ok'

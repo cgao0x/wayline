@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AVAILABLE_MODELS, PROMPT_PRESETS } from '@/api/bridge';
+import { ToastHost } from '@/components/ToastHost';
 import { useAppStore } from '@/store/useAppStore';
 import { shortcutLabel } from '@/components/Icons';
 import { useI18n } from '@/i18n';
@@ -311,13 +312,14 @@ export const AiSidecar: React.FC = () => {
     void updateSettings({ require_approval: next });
     pushToast(
       next ? '已开启变更命令人工审批' : '已切换为自动执行模式',
-      next ? 'info' : 'warn'
+      next ? 'info' : 'warn',
+      'ai'
     );
   };
 
   const handleModelChange = (model: string) => {
     void updateSettings({ ai_model: model });
-    pushToast(`AI 模型已切换至 ${model}`, 'ok');
+    pushToast(`AI 模型已切换至 ${model}`, 'ok', 'ai');
   };
 
   const handleSend = () => {
@@ -329,9 +331,9 @@ export const AiSidecar: React.FC = () => {
   const handleCopyText = async (cmd: string, label = '已复制执行命令') => {
     try {
       await navigator.clipboard.writeText(cmd);
-      pushToast(label, 'ok');
+      pushToast(label, 'ok', 'ai');
     } catch {
-      pushToast('复制失败', 'warn');
+      pushToast('复制失败', 'warn', 'ai');
     }
   };
 
@@ -962,6 +964,7 @@ export const AiSidecar: React.FC = () => {
           </div>
         </div>
       </div>
+      <ToastHost scope="ai" />
     </aside>
   );
 };

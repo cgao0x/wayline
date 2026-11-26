@@ -281,7 +281,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
       : `请结合 ${server.name} 当前资源（CPU ${server.cpu_pct}%）协助排查潜在故障。`;
     setAiAttachedTerminalCtx(ctx && ctx.trim() ? ctx : null);
     setAiDraftPrompt(prompt);
-    pushToast('已将终端上下文预填至 AI 输入框，请确认后发送', 'info');
+    pushToast('已将终端上下文预填至 AI 输入框，请确认后发送', 'info', 'ai');
   };
 
   return (
