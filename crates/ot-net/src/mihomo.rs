@@ -25,6 +25,14 @@ pub fn default_mihomo_controller_addr() -> String {
     }
 }
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct MihomoTrafficTick {
     pub up: u64,
@@ -33,40 +41,40 @@ pub struct MihomoTrafficTick {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MihomoConnectionsSnapshot {
-    #[serde(rename = "downloadTotal", default)]
+    #[serde(rename = "downloadTotal", default, deserialize_with = "deserialize_null_default")]
     pub download_total: u64,
-    #[serde(rename = "uploadTotal", default)]
+    #[serde(rename = "uploadTotal", default, deserialize_with = "deserialize_null_default")]
     pub upload_total: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub connections: Vec<MihomoConnection>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MihomoConnection {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub metadata: MihomoMetadata,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub upload: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub download: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub chains: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub rule: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MihomoMetadata {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub host: String,
-    #[serde(rename = "destinationIP", default)]
+    #[serde(rename = "destinationIP", default, deserialize_with = "deserialize_null_default")]
     pub destination_ip: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub network: String,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, deserialize_with = "deserialize_null_default")]
     pub conn_type: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub process: String,
 }
 
@@ -293,6 +301,12 @@ impl MihomoClient {
         Ok(rx)
     }
 
+    /// Lightweight controller liveness check via `GET /version`.
+    pub async fn ping(&self) -> AppResult<()> {
+        let (status, body) = self.http_request("GET", "/version", None).await?;
+        ensure_2xx(status, &body)
+    }
+
     /// Query active connections via `GET /connections`.
     pub async fn get_connections(&self) -> AppResult<MihomoConnectionsSnapshot> {
         let (status, body) = self.http_request("GET", "/connections", None).await?;
@@ -397,7 +411,8 @@ fn decode_chunked_body(raw: &[u8]) -> Vec<u8> {
             break;
         };
         let size_hex = String::from_utf8_lossy(&raw[pos..pos + crlf_rel]);
-        let Ok(size) = usize::from_str_radix(size_hex.trim(), 16) else {
+        let size_token = size_hex.split(';').next().unwrap_or("").trim();
+        let Ok(size) = usize::from_str_radix(size_token, 16) else {
             break;
         };
         pos += crlf_rel + 2;
@@ -431,4 +446,92 @@ fn url_encode_component(input: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserializes_null_connections_and_null_nested_fields() {
+        let idle_json = r#"{"downloadTotal":0,"uploadTotal":0,"connections":null,"memory":0}"#;
+        let snap: MihomoConnectionsSnapshot = serde_json::from_str(idle_json).unwrap();
+        assert!(snap.connections.is_empty());
+        assert_eq!(snap.download_total, 0);
+
+        let conn_json = r#"{
+            "downloadTotal": 100,
+            "uploadTotal": 200,
+            "connections": [
+                {
+                    "id": "conn-1",
+                    "metadata": {
+                        "host": null,
+                        "destinationIP": "1.1.1.1",
+                        "network": null,
+                        "type": "HTTP",
+                        "process": null
+                    },
+                    "upload": 10,
+                    "download": 20,
+                    "chains": null,
+                    "rule": null
+                }
+            ]
+        }"#;
+        let snap2: MihomoConnectionsSnapshot = serde_json::from_str(conn_json).unwrap();
+        assert_eq!(snap2.connections.len(), 1);
+        let item = snap2.connections[0].clone().into_active_item();
+        assert_eq!(item.target_host, "1.1.1.1");
+        assert_eq!(item.exit_node, "DIRECT");
+        assert_eq!(item.process_name, "system");
+    }
+
+    #[tokio::test]
+    async fn live_mihomo_uds_ping_and_get_connections_work_when_idle() {
+        let mihomo_bin = ["/usr/bin/mihomo", "/usr/bin/verge-mihomo"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).is_file());
+        let Some(bin) = mihomo_bin else {
+            return;
+        };
+
+        let tmpd = std::env::temp_dir().join(format!("ot-mihomo-uds-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmpd).unwrap();
+        let sock = tmpd.join("ctl.sock");
+        let cfg_path = tmpd.join("cfg.yaml");
+        let secret = "test-secret-token";
+        let yaml = format!(
+            "mixed-port: 0\nallow-lan: false\nmode: rule\nlog-level: warning\nexternal-controller-unix: {}\nsecret: {secret}\nproxies:\n  - name: stub\n    type: ss\n    server: 127.0.0.1\n    port: 8388\n    cipher: aes-256-gcm\n    password: pass\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - stub\n      - DIRECT\n",
+            sock.display()
+        );
+        std::fs::write(&cfg_path, yaml).unwrap();
+
+        let mut child = std::process::Command::new(bin)
+            .arg("-d")
+            .arg(&tmpd)
+            .arg("-f")
+            .arg(&cfg_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let client = MihomoClient::new(sock.to_string_lossy().into_owned(), secret);
+        let mut ok = false;
+        for _ in 0..40 {
+            if client.ping().await.is_ok() {
+                let snap = client.get_connections().await.expect("idle /connections with null must parse");
+                assert!(snap.connections.is_empty());
+                client.select_proxy("PROXY", "stub").await.expect("select_proxy must work");
+                ok = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&tmpd);
+        assert!(ok, "live mihomo UDS readiness check failed");
+    }
 }

@@ -251,6 +251,7 @@ impl AppState {
 
         let client = MihomoClient::new(controller_addr.to_string(), controller_secret.to_string());
         let mut ready = false;
+        let mut last_probe_err: Option<String> = None;
         for _ in 0..40 {
             if let Ok(Some(status)) = child.try_wait() {
                 let tail = read_log_tail(&log_path);
@@ -258,9 +259,14 @@ impl AppState {
                     message: format!("mihomo 内核启动后立即退出 ({status}): {tail}"),
                 });
             }
-            if client.get_connections().await.is_ok() {
-                ready = true;
-                break;
+            match client.get_connections().await {
+                Ok(_) => {
+                    ready = true;
+                    break;
+                }
+                Err(err) => {
+                    last_probe_err = Some(err.to_string());
+                }
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
@@ -269,8 +275,11 @@ impl AppState {
             let _ = child.kill();
             let _ = child.wait();
             let tail = read_log_tail(&log_path);
+            let probe_note = last_probe_err.unwrap_or_else(|| "未知探测错误".to_string());
             return Err(AppError::KernelError {
-                message: format!("mihomo 控制管道未就绪 ({controller_addr}): {tail}"),
+                message: format!(
+                    "mihomo 控制管道未就绪 ({controller_addr}) [probe: {probe_note}]: {tail}"
+                ),
             });
         }
 
@@ -474,15 +483,20 @@ impl AppState {
             compiled.controller_addr.clone(),
             compiled.controller_secret.clone(),
         );
+        let mut last_probe_err: Option<String> = None;
         for _ in 0..16 {
-            if client.get_connections().await.is_ok() {
-                return Ok(client);
+            match client.get_connections().await {
+                Ok(_) => return Ok(client),
+                Err(err) => {
+                    last_probe_err = Some(err.to_string());
+                }
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         let _ = self.daemon.core_stop(true).await;
+        let probe_note = last_probe_err.unwrap_or_else(|| "未知探测错误".to_string());
         Err(format!(
-            "ot-daemon 已启动但控制管道未就绪 ({})",
+            "ot-daemon 已启动但控制管道未就绪 ({}) [probe: {probe_note}]",
             compiled.controller_addr
         ))
     }
@@ -679,6 +693,7 @@ impl AppState {
         let client = MihomoClient::new(compiled.controller_addr, compiled.controller_secret);
 
         let mut ready = false;
+        let mut last_probe_err: Option<String> = None;
         for _ in 0..40 {
             if let Ok(Some(status)) = guard.child.try_wait() {
                 let tail = read_log_tail(&log_path);
@@ -686,17 +701,23 @@ impl AppState {
                     message: format!("临时测速内核启动后立即退出 ({status}): {tail}"),
                 });
             }
-            if client.get_connections().await.is_ok() {
-                ready = true;
-                break;
+            match client.get_connections().await {
+                Ok(_) => {
+                    ready = true;
+                    break;
+                }
+                Err(err) => {
+                    last_probe_err = Some(err.to_string());
+                }
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
 
         if !ready {
             let tail = read_log_tail(&log_path);
+            let probe_note = last_probe_err.unwrap_or_else(|| "未知探测错误".to_string());
             return Err(AppError::KernelError {
-                message: format!("临时测速控制通道未就绪: {tail}"),
+                message: format!("临时测速控制通道未就绪 [probe: {probe_note}]: {tail}"),
             });
         }
 
