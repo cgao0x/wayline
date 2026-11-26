@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import * as Switch from '@radix-ui/react-switch';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowUpDown, Check, Plus, RefreshCw, Search } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
@@ -38,8 +39,12 @@ export const RoutesView: React.FC = () => {
   const benchRunning = useAppStore((s) => s.benchRunning);
   const benchProgress = useAppStore((s) => s.benchProgress);
   const benchTimedOutIds = useAppStore((s) => s.benchTimedOutIds);
+  const tunElevating = useAppStore((s) => s.tunElevating);
+  const proxySwitching = useAppStore((s) => s.proxySwitching);
 
   const setRoutingMode = useAppStore((s) => s.setRoutingMode);
+  const setSystemProxyMode = useAppStore((s) => s.setSystemProxyMode);
+  const setTunQuickMode = useAppStore((s) => s.setTunQuickMode);
   const setRouteFilter = useAppStore((s) => s.setRouteFilter);
   const benchmarkRoutes = useAppStore((s) => s.benchmarkRoutes);
   const selectRoute = useAppStore((s) => s.selectRoute);
@@ -52,6 +57,9 @@ export const RoutesView: React.FC = () => {
 
   const routes = network?.routes ?? [];
   const connected = network?.connected ?? false;
+  const tunActive = connected && Boolean(network?.tun_enabled);
+  const systemProxyActive = connected && !tunActive;
+  const controlsDisabled = proxySwitching || tunElevating;
   const routingMode = network?.routing_mode ?? 'smart_split';
   const activeRoute =
     routes.find((r) => r.id === network?.active_route_id) ?? routes[0] ?? null;
@@ -143,22 +151,59 @@ export const RoutesView: React.FC = () => {
       </div>
 
       <div className="telemetry-toolbar">
-        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          {t('routes.policyMode')}
-        </span>
-        <div className="seg-control" role="tablist" aria-label={t('routes.policyMode')}>
-          {ROUTING_MODES.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="tab"
-              aria-selected={routingMode === m.id}
-              className={`seg-btn${routingMode === m.id ? ' active' : ''}`}
-              onClick={() => void setRoutingMode(m.id)}
+        <div className="routes-control-strip">
+          <div className="routes-switch-item">
+            <span className="routes-switch-label">{t('routes.systemProxy')}</span>
+            <Switch.Root
+              className="radix-switch-root"
+              checked={systemProxyActive}
+              disabled={controlsDisabled}
+              onCheckedChange={(checked) => void setSystemProxyMode(checked)}
+              aria-label={t('routes.systemProxy')}
             >
-              {t(m.labelKey)}
-            </button>
-          ))}
+              <Switch.Thumb className="radix-switch-thumb" />
+            </Switch.Root>
+          </div>
+          <span className="routes-toolbar-divider" aria-hidden="true" />
+          <div className="routes-switch-item">
+            <span className="routes-switch-label">{t('routes.tunMode')}</span>
+            <Switch.Root
+              className="radix-switch-root"
+              checked={tunActive}
+              disabled={controlsDisabled}
+              onCheckedChange={(checked) => void setTunQuickMode(checked)}
+              aria-label={t('routes.tunMode')}
+            >
+              <Switch.Thumb className="radix-switch-thumb" />
+            </Switch.Root>
+          </div>
+          <span className="routes-toolbar-divider" aria-hidden="true" />
+          <div className="routes-kernel-status">
+            <span>{t('routes.kernelStatus')}</span>
+            <span className="routes-kernel-state">
+              <span className={`status-dot ${connected ? 'dot-ok' : 'dot-muted'}`} />
+              <span>{connected ? t('routes.kernelRunning') : t('routes.kernelStandby')}</span>
+            </span>
+          </div>
+        </div>
+        <div className="routes-policy-strip">
+          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            {t('routes.policyMode')}
+          </span>
+          <div className="seg-control" role="tablist" aria-label={t('routes.policyMode')}>
+            {ROUTING_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={routingMode === m.id}
+                className={`seg-btn${routingMode === m.id ? ' active' : ''}`}
+                onClick={() => void setRoutingMode(m.id)}
+              >
+                {t(m.labelKey)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
