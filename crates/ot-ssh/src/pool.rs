@@ -291,10 +291,14 @@ impl SshPool {
                         message: format!("SSH private key not found in Keyring: {key_ref_id}"),
                     })?;
                 let pem = resolve_private_key_material(raw.as_str())?;
-                let key_pair = russh_keys::decode_secret_key(&pem, None).map_err(|e| {
-                    AppError::SshError {
-                        message: format!("failed to decode SSH private key: {e}"),
-                    }
+                let passphrase = secrets
+                    .get_secret(SecretKind::SshKey, &format!("{key_ref_id}:passphrase"))?;
+                let key_pair = russh_keys::decode_secret_key(
+                    &pem,
+                    passphrase.as_ref().map(|p| p.as_str()),
+                )
+                .map_err(|e| AppError::SshError {
+                    message: format!("failed to decode SSH private key: {e}"),
                 })?;
                 let auth_ok = handle
                     .authenticate_publickey(username, Arc::new(key_pair))

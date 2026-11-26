@@ -828,6 +828,25 @@ impl Database {
         let now = Self::now_ts();
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
+        let kind_str: String = match tx.query_row(
+            "SELECT kind FROM rules WHERE id = ?1",
+            params![rule_id],
+            |row| row.get(0),
+        ) {
+            Ok(k) => k,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(AppError::NotFound {
+                    resource: format!("rule:{rule_id}"),
+                });
+            }
+            Err(err) => return Err(AppError::from(err)),
+        };
+        if RuleKind::from_db_str(&kind_str) == Some(RuleKind::BuiltinGroup) {
+            return Err(AppError::ValidationError {
+                field: "rule_id".to_string(),
+                reason: "系统内置基础规则不可删除，请使用开关禁用".to_string(),
+            });
+        }
         let affected = tx.execute("DELETE FROM rules WHERE id = ?1", params![rule_id])?;
         if affected == 0 {
             return Err(AppError::NotFound {
@@ -1520,7 +1539,10 @@ impl Database {
     }
 
     /// Mark stale `pending_approval` plans whose `expires_at <= now_ts` as `cancelled`.
+    /// When invoked with startup sentinel (`now_ts >= i64::MAX / 2`), also cleans up
+    /// orphaned `running` plans left behind by an abnormal process exit.
     pub fn expire_stale_pending_plans(&self, now_ts: i64) -> AppResult<usize> {
+        let cleanup_orphaned_running = now_ts >= i64::MAX / 2;
         let mut conn = self.lock_conn()?;
         let tx = conn.transaction()?;
         let candidates: Vec<(String, String)> = {
@@ -1533,7 +1555,10 @@ impl Database {
         let mut updated_count = 0usize;
         for (msg_id, raw_json) in candidates {
             if let Ok(mut plan) = serde_json::from_str::<AiExecutionPlanDto>(&raw_json) {
-                if plan.status == PlanStatus::PendingApproval && plan.expires_at <= now_ts {
+                let should_cancel = (plan.status == PlanStatus::PendingApproval
+                    && plan.expires_at <= now_ts)
+                    || (cleanup_orphaned_running && plan.status == PlanStatus::Running);
+                if should_cancel {
                     plan.status = PlanStatus::Cancelled;
                     let new_json = serde_json::to_string(&plan)?;
                     tx.execute(
@@ -2041,7 +2066,7 @@ mod tests {
             session_id: "sess-default".to_string(),
             role: "assistant".to_string(),
             content: "new".to_string(),
-            plan: Some(active_plan),
+            plan: Some(active_plan.clone()),
             created_at: 900,
         })
         .unwrap();
@@ -2058,5 +2083,57 @@ mod tests {
             msgs.iter().find(|m| m.id == "msg-new").unwrap().plan.as_ref().unwrap().status,
             PlanStatus::PendingApproval
         );
+
+        let running_plan = AiExecutionPlanDto {
+            plan_id: "plan-run".to_string(),
+            status: PlanStatus::Running,
+            expires_at: 2000,
+            ..active_plan
+        };
+        db.append_ai_message(&AiMessageDto {
+            id: "msg-run".to_string(),
+            session_id: "sess-default".to_string(),
+            role: "assistant".to_string(),
+            content: "running".to_string(),
+            plan: Some(running_plan),
+            created_at: 950,
+        })
+        .unwrap();
+
+        // Runtime expiration keeps active running plans untouched.
+        assert_eq!(db.expire_stale_pending_plans(1500).unwrap(), 0);
+        // Startup sentinel (i64::MAX) cleans up both pending and orphaned running plans.
+        assert_eq!(db.expire_stale_pending_plans(i64::MAX).unwrap(), 2);
+        let sessions_after = db.list_ai_sessions().unwrap();
+        let msgs_after = &sessions_after[0].messages;
+        assert_eq!(
+            msgs_after.iter().find(|m| m.id == "msg-run").unwrap().plan.as_ref().unwrap().status,
+            PlanStatus::Cancelled
+        );
+    }
+
+    #[test]
+    fn delete_rule_allows_custom_and_rejects_builtin_or_missing() {
+        let db = Database::open_in_memory().expect("in-memory db must open");
+        let builtin_err = db.delete_rule("ru1").unwrap_err();
+        assert!(matches!(builtin_err, AppError::ValidationError { .. }));
+
+        let missing_err = db.delete_rule("ru-does-not-exist").unwrap_err();
+        assert!(matches!(missing_err, AppError::NotFound { .. }));
+
+        db.insert_custom_rule(&TrafficRuleDto {
+            id: "ru-custom-del".to_string(),
+            kind: RuleKind::DomainOverride,
+            name: "临时规则".to_string(),
+            description: String::new(),
+            match_pattern: "DOMAIN-SUFFIX,example.org".to_string(),
+            policy: TrafficPolicy::Direct,
+            enabled: true,
+            priority: 8,
+            updated_at: 100,
+        })
+        .unwrap();
+        db.delete_rule("ru-custom-del").unwrap();
+        assert!(!db.list_rules().unwrap().iter().any(|r| r.id == "ru-custom-del"));
     }
 }

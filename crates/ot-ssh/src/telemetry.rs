@@ -79,24 +79,33 @@ pub async fn reload_service_and_refresh(
     refresh_server_telemetry(pool, db, secrets, server_id).await
 }
 
-/// Build a safe service reload command probing `systemctl`, `rc-service`, `service`, and `docker`.
+/// Build a safe service reload command probing `systemctl`, `rc-service`, `service`, and `docker`,
+/// falling back to non-interactive `sudo -n` when running as a non-root user.
 pub fn build_reload_service_command(service_name: &str, is_container: bool) -> String {
+    let run_helper = "ot_run() { \
+        if [ \"$(id -u)\" -ne 0 ] && command -v sudo >/dev/null 2>&1; then \
+            \"$@\" 2>/dev/null || sudo -n \"$@\"; \
+        else \
+            \"$@\"; \
+        fi; \
+    }; ";
     if is_container {
-        return format!("docker restart {service_name}");
+        return format!("{run_helper}ot_run docker restart {service_name}");
     }
     format!(
-        "if command -v systemctl >/dev/null 2>&1 && systemctl cat {svc} >/dev/null 2>&1; then \
-            systemctl reload-or-restart {svc}; \
+        "{run_helper}\
+         if command -v systemctl >/dev/null 2>&1 && systemctl cat {svc} >/dev/null 2>&1; then \
+            ot_run systemctl reload-or-restart {svc}; \
          elif command -v rc-service >/dev/null 2>&1; then \
-            rc-service {svc} reload 2>/dev/null || rc-service {svc} restart; \
+            ot_run rc-service {svc} reload || ot_run rc-service {svc} restart; \
          elif command -v service >/dev/null 2>&1 && [ -e /etc/init.d/{svc} ]; then \
-            service {svc} reload 2>/dev/null || service {svc} restart; \
-         elif command -v docker >/dev/null 2>&1 && docker inspect {svc} >/dev/null 2>&1; then \
-            docker restart {svc}; \
+            ot_run service {svc} reload || ot_run service {svc} restart; \
+         elif command -v docker >/dev/null 2>&1 && (docker inspect {svc} >/dev/null 2>&1 || ([ \"$(id -u)\" -ne 0 ] && command -v sudo >/dev/null 2>&1 && sudo -n docker inspect {svc} >/dev/null 2>&1)); then \
+            ot_run docker restart {svc}; \
          elif command -v systemctl >/dev/null 2>&1; then \
-            systemctl reload-or-restart {svc}; \
+            ot_run systemctl reload-or-restart {svc}; \
          elif command -v service >/dev/null 2>&1; then \
-            service {svc} reload 2>/dev/null || service {svc} restart; \
+            ot_run service {svc} reload || ot_run service {svc} restart; \
          else \
             echo \"no supported service manager (systemctl/rc-service/service/docker) found for {svc}\" >&2; \
             exit 127; \
@@ -396,9 +405,11 @@ xray:inactive
         assert!(svc_cmd.contains("rc-service"));
         assert!(svc_cmd.contains("service"));
         assert!(svc_cmd.contains("docker restart"));
+        assert!(svc_cmd.contains("sudo -n"));
         assert!(svc_cmd.contains("exit 127"));
 
         let container_cmd = build_reload_service_command("edge-relay", true);
-        assert_eq!(container_cmd, "docker restart edge-relay");
+        assert!(container_cmd.contains("docker restart edge-relay"));
+        assert!(container_cmd.contains("sudo -n"));
     }
 }
