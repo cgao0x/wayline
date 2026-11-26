@@ -941,14 +941,20 @@ select.field-input option {
   background: var(--surface-bg);
   color: var(--ink-primary);
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.4;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
-  transition: border-color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint);
+  transition: border-color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint), box-shadow var(--dur-fast) var(--ease-out-quint);
+}
+
+.radix-select-trigger:focus-visible {
+  outline: none;
+  border-color: var(--ink-muted);
+  box-shadow: 0 0 0 2px var(--border);
 }
 
 .radix-select-trigger:hover {
@@ -957,8 +963,8 @@ select.field-input option {
 }
 
 .radix-select-trigger.host-trigger {
-  height: 24px;
-  min-height: 24px;
+  height: 26px;
+  min-height: 26px;
   min-width: 0;
   flex: 0 1 auto;
   max-width: 170px;
@@ -973,6 +979,8 @@ select.field-input option {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  line-height: 1.45;
+  padding: 1px 0;
 }
 
 .radix-select-trigger.host-trigger > span:last-child {
@@ -3444,7 +3452,7 @@ select.field-input {
 
 /* AI Sidecar Session Switcher, Markdown, Error Card & TTL */
 .sidecar-session-bar {
-  height: 34px;
+  height: 36px;
   flex-shrink: 0;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
@@ -3458,8 +3466,9 @@ select.field-input {
 .radix-select-trigger.session-trigger {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  height: 28px;
   font-size: 12px;
+  line-height: 1.4;
   padding: 0 8px;
   background: var(--surface-bg);
 }
@@ -3468,6 +3477,8 @@ select.field-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.45;
+  padding: 1px 0;
 }
 
 .ai-md-p {

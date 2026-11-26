@@ -43,15 +43,15 @@
 }
 
 .ai-sidecar .radix-select-trigger.host-trigger {
-  height: 24px;
-  min-height: 24px;
+  height: 26px;
+  min-height: 26px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: var(--surface-elevated);
   color: var(--ink-primary);
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.4;
   font-family: var(--mono);
   transition:
     background-color var(--dur-fast) var(--ease-out-quint),
@@ -102,25 +102,34 @@
 
 /* Seamless Session Switcher Bar */
 .ai-sidecar .sidecar-session-bar {
-  height: 32px;
+  height: 36px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
   background: transparent;
 }
 
 .ai-sidecar .radix-select-trigger.session-trigger {
-  height: 24px;
-  min-height: 24px;
+  height: 28px;
+  min-height: 28px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.4;
   transition:
     background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint),
+    box-shadow var(--dur-fast) var(--ease-out-quint),
     color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .radix-select-trigger.session-trigger:focus-visible,
+.ai-sidecar .radix-select-trigger.host-trigger:focus-visible {
+  outline: none;
+  border-color: var(--ink-muted);
+  box-shadow: 0 0 0 2px var(--border);
 }
 
 .ai-sidecar .radix-select-trigger.session-trigger:hover,
