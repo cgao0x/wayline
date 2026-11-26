@@ -48,6 +48,7 @@ import {
   formatAppError,
   type HostKeyChallenge,
   type HostScope,
+  type TunPrivilegeStatusDto,
   type LanguagePreference,
   type NetworkSnapshot,
   type OsPlatform,
@@ -368,6 +369,9 @@ export interface AppStoreState {
 
   // Settings & Audit
   settings: AppSettingsDto | null;
+  tunStatus: TunPrivilegeStatusDto | null;
+  tunElevating: boolean;
+  tunManualCommand: string | null;
   auditLogs: AuditLogDto[];
   syncing: boolean;
 
@@ -460,6 +464,8 @@ export interface AppStoreState {
   // Actions — Settings & Audit
   loadSettings: () => Promise<void>;
   updateSettings: (patch: SettingsPatch) => Promise<boolean>;
+  loadTunStatus: () => Promise<void>;
+  toggleTunMode: (enabled: boolean) => Promise<void>;
   saveSecret: (
     kind: SecretKind,
     id: string,
@@ -524,6 +530,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   deployProgress: null,
 
   settings: null,
+  tunStatus: null,
+  tunElevating: false,
+  tunManualCommand: null,
   auditLogs: [],
   syncing: false,
 
@@ -831,11 +840,18 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   benchmarkRoutes: async (routeIds = null) => {
     if (get().benchRunning) return;
     set({ benchRunning: true, benchProgress: { done: 0, total: 0 } });
+    let totalCount = 0;
+    let reachableCount = 0;
     try {
       await bridge.net_benchmark_routes(routeIds, (evt) => {
         if (evt.event === 'started') {
+          totalCount = evt.data.total;
           set({ benchProgress: { done: 0, total: evt.data.total } });
         } else if (evt.event === 'node_result') {
+          totalCount = Math.max(totalCount, evt.data.total);
+          if (evt.data.latency_ms !== null) {
+            reachableCount += 1;
+          }
           set((s) => {
             if (!s.network) return { benchProgress: { done: evt.data.done, total: evt.data.total } };
             return {
@@ -852,7 +868,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           });
         } else if (evt.event === 'finished') {
           set({ benchRunning: false, benchProgress: null });
-          get().pushToast(`测速完成 (${evt.data.elapsed_ms} ms)`, 'ok');
+          if (totalCount === 0) {
+            get().pushToast('没有可供测速的节点', 'info');
+          } else if (reachableCount > 0) {
+            get().pushToast(
+              `测速完成：${reachableCount}/${totalCount} 个节点可达 (${evt.data.elapsed_ms} ms)`,
+              'ok'
+            );
+          } else {
+            get().pushToast(
+              `测速完成：0/${totalCount} 个节点可达，请检查节点配置或网络 (${evt.data.elapsed_ms} ms)`,
+              'warn'
+            );
+          }
         }
       });
     } catch (err) {
@@ -1501,6 +1529,63 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
       return false;
+    }
+  },
+
+  loadTunStatus: async () => {
+    try {
+      const tunStatus = await bridge.sys_get_tun_status();
+      set({
+        tunStatus,
+        tunManualCommand: tunStatus.ready ? null : get().tunManualCommand,
+      });
+    } catch {
+      // ignore non-fatal probe errors
+    }
+  },
+
+  toggleTunMode: async (enabled) => {
+    if (!enabled) {
+      set({ tunManualCommand: null });
+      await get().updateSettings({ tun_mode: false });
+      void get().loadTunStatus();
+      return;
+    }
+
+    if (get().tunElevating) return;
+    set({ tunElevating: true });
+    try {
+      const current = get().tunStatus ?? (await bridge.sys_get_tun_status());
+      set({ tunStatus: current });
+      if (current.ready) {
+        const ok = await get().updateSettings({ tun_mode: true });
+        if (ok) {
+          get().pushToast('已开启 TUN 虚拟网卡接管模式', 'ok');
+        }
+        void get().loadTunStatus();
+        return;
+      }
+
+      const res = await bridge.sys_enable_tun_with_elevation();
+      set({
+        tunStatus: res.tun_status,
+        tunManualCommand:
+          res.status === 'needs_manual'
+            ? (res.tun_status.manual_command ?? null)
+            : null,
+      });
+      if (res.status === 'enabled') {
+        await Promise.all([get().loadSettings(), get().loadNetwork()]);
+        get().pushToast(res.message, 'ok');
+      } else if (res.status === 'relaunching') {
+        get().pushToast(res.message, 'ok');
+      } else {
+        get().pushToast(res.message, 'info');
+      }
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'info');
+    } finally {
+      set({ tunElevating: false });
     }
   },
 

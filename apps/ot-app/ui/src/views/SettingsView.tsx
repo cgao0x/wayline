@@ -221,6 +221,11 @@ export const SettingsView: React.FC = () => {
   const refreshSubscription = useAppStore((s) => s.refreshSubscription);
   const deleteSubscription = useAppStore((s) => s.deleteSubscription);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const tunStatus = useAppStore((s) => s.tunStatus);
+  const tunElevating = useAppStore((s) => s.tunElevating);
+  const tunManualCommand = useAppStore((s) => s.tunManualCommand);
+  const loadTunStatus = useAppStore((s) => s.loadTunStatus);
+  const toggleTunMode = useAppStore((s) => s.toggleTunMode);
   const saveSecret = useAppStore((s) => s.saveSecret);
   const loadAuditLogs = useAppStore((s) => s.loadAuditLogs);
   const resetDemo = useAppStore((s) => s.resetDemo);
@@ -284,6 +289,10 @@ export const SettingsView: React.FC = () => {
   useEffect(() => {
     setSyncEndpointDraft(settings?.sync_endpoint ?? '');
   }, [settings?.sync_endpoint]);
+
+  useEffect(() => {
+    void loadTunStatus();
+  }, [loadTunStatus]);
 
   const hasModelKey = Boolean(
     settings?.configured_secrets?.[`ai_key:${providerKeyId}`]
@@ -974,12 +983,67 @@ export const SettingsView: React.FC = () => {
           <span>{t('settings.secNet')}</span>
         </div>
         <div className="settings-card">
-          <div className="setting-row">
-            <div>
+          <div className="setting-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div className="setting-title">
                 <span>{t('settings.tunTitle')}</span>
-                <InfoHint text={t('settings.tunSub')} />
+                <InfoHint text={tunStatus?.detail || t('settings.tunSub')} />
+                {!daemonStatus && tunStatus && (
+                  <span
+                    className={`audit-badge ${tunStatus.ready ? 'ok' : ''}`}
+                    style={
+                      tunStatus.ready
+                        ? undefined
+                        : { color: 'var(--ink-secondary)', borderColor: 'var(--border)' }
+                    }
+                  >
+                    {tunStatus.ready
+                      ? t('settings.tunReady')
+                      : t('settings.tunNeedsElevation')}
+                  </span>
+                )}
               </div>
+              {tunManualCommand && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface-2)',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ color: 'var(--ink-secondary)', marginBottom: 4 }}>
+                    {t('settings.tunManualHint')}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <code
+                      className="mono"
+                      style={{
+                        flex: 1,
+                        overflowX: 'auto',
+                        whiteSpace: 'nowrap',
+                        fontSize: 11.5,
+                      }}
+                    >
+                      {tunManualCommand}
+                    </code>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-compact"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(tunManualCommand)
+                          .then(() => pushToast(t('settings.tunCmdCopied'), 'ok'))
+                          .catch(() => undefined);
+                      }}
+                    >
+                      {t('settings.tunCopyCmd')}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="setting-row-actions">
               {daemonStatus?.running ? (
@@ -1001,15 +1065,36 @@ export const SettingsView: React.FC = () => {
                       : t('settings.daemonAuthorize')}
                   </span>
                 </button>
+              ) : tunStatus?.ready ? (
+                <span className="daemon-badge ready">
+                  <ShieldCheck size={12} aria-hidden="true" />
+                  <span>{t('settings.tunReady')}</span>
+                </span>
+              ) : tunStatus && !tunStatus.ready && tunStatus.needs_elevation ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-compact"
+                  disabled={tunElevating}
+                  onClick={() => void toggleTunMode(true)}
+                >
+                  {tunElevating
+                    ? t('settings.tunAuthorizing')
+                    : t('settings.tunAuthorizeBtn')}
+                </button>
               ) : daemonStatus ? (
                 <span className="daemon-badge offline">{t('settings.daemonStopped')}</span>
               ) : null}
               <Switch.Root
                 className="radix-switch-root"
-                checked={settings?.tun_mode ?? true}
-                onCheckedChange={(checked) =>
-                  void updateSettings({ tun_mode: checked })
-                }
+                checked={settings?.tun_mode ?? false}
+                disabled={tunElevating || installingDaemon}
+                onCheckedChange={(checked) => {
+                  if (checked && !daemonStatus?.running && !tunStatus?.ready && daemonStatus?.can_auto_install) {
+                    void handleInstallDaemon();
+                    return;
+                  }
+                  void toggleTunMode(checked);
+                }}
                 aria-label={t('settings.tunTitle')}
               >
                 <Switch.Thumb className="radix-switch-thumb" />

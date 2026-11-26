@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use ot_core::models::{
     AppSettingsDto, AuditExportResultDto, AuditLogDto, DaemonStatusDto, SecretKind, SettingsPatch,
-    SyncStatusDto,
+    SyncStatusDto, TunElevationResultDto, TunPrivilegeStatusDto,
 };
 use ot_core::{AppError, AppResult, BusEvent};
 use ot_sync::crypto::{derive_key_argon2id, KEY_LEN, SALT_LEN};
@@ -67,29 +67,13 @@ pub async fn sys_list_configured_secrets(
 #[specta::specta]
 pub async fn sys_update_settings(
     state: State<'_, AppState>,
-    patch: SettingsPatch,
+    mut patch: SettingsPatch,
 ) -> AppResult<AppSettingsDto> {
     let prev = state.db.get_settings()?;
     if patch.tun_mode == Some(true) {
-        let daemon_probe = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            state.daemon.core_status(),
-        )
-        .await;
-        match daemon_probe {
-            Ok(Ok(_)) => {}
-            Ok(Err(err)) => {
-                return Err(AppError::KernelError {
-                    message: format!(
-                        "当前未启动 ot-daemon 特权守护进程，无法开启 TUN 虚拟网卡（现有代理与配置保持不变）：{err}"
-                    ),
-                });
-            }
-            Err(_) => {
-                return Err(AppError::KernelError {
-                    message: "探测 ot-daemon 特权守护进程超时，无法开启 TUN 虚拟网卡（现有代理与配置保持不变）".to_string(),
-                });
-            }
+        let status = state.probe_tun_privilege_status().await;
+        if !status.ready {
+            patch.tun_mode = Some(false);
         }
     }
 
@@ -114,6 +98,203 @@ pub async fn sys_update_settings(
         .event_bus
         .publish(BusEvent::SettingsChanged(updated.clone()));
     Ok(updated)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sys_get_tun_status(state: State<'_, AppState>) -> AppResult<TunPrivilegeStatusDto> {
+    Ok(state.probe_tun_privilege_status().await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sys_enable_tun_with_elevation(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<TunElevationResultDto> {
+    let current = state.probe_tun_privilege_status().await;
+    if current.ready {
+        let updated = state.db.update_settings(SettingsPatch {
+            tun_mode: Some(true),
+            ..Default::default()
+        })?;
+        state
+            .event_bus
+            .publish(BusEvent::SettingsChanged(updated));
+        if state.connected.load(Ordering::SeqCst) {
+            if let Err(err) = state.reload_active_mihomo_config().await {
+                tracing::warn!("已启用 TUN 配置，重新加载内核时返回提示: {err}");
+            }
+        }
+        return Ok(TunElevationResultDto {
+            status: "enabled".to_string(),
+            tun_status: state.probe_tun_privilege_status().await,
+            message: "已开启 TUN 虚拟网卡接管模式".to_string(),
+        });
+    }
+
+    #[cfg(windows)]
+    {
+        let exe_path = std::env::current_exe().map_err(|e| AppError::StorageError {
+            message: format!("无法定位当前客户端可执行文件: {e}"),
+        })?;
+        let exe_dir = exe_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+
+        let launched = tokio::task::spawn_blocking(move || {
+            #[link(name = "shell32")]
+            extern "system" {
+                fn ShellExecuteW(
+                    hwnd: *mut std::ffi::c_void,
+                    lp_operation: *const u16,
+                    lp_file: *const u16,
+                    lp_parameters: *const u16,
+                    lp_directory: *const u16,
+                    n_show_cmd: i32,
+                ) -> isize;
+            }
+            let op: Vec<u16> = "runas\0".encode_utf16().collect();
+            let file: Vec<u16> = exe_path
+                .to_string_lossy()
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let params: Vec<u16> = "--enable-tun\0".encode_utf16().collect();
+            let dir: Vec<u16> = exe_dir
+                .to_string_lossy()
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let rc = unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    op.as_ptr(),
+                    file.as_ptr(),
+                    params.as_ptr(),
+                    dir.as_ptr(),
+                    1,
+                )
+            };
+            rc > 32
+        })
+        .await
+        .unwrap_or(false);
+
+        if launched {
+            let st = state.inner().clone();
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                st.stop_local_mihomo().await;
+                app_handle.exit(0);
+            });
+            return Ok(TunElevationResultDto {
+                status: "relaunching".to_string(),
+                tun_status: current,
+                message: "已获得管理员授权，正在以管理员身份重启并启用 TUN 虚拟网卡…".to_string(),
+            });
+        }
+
+        return Ok(TunElevationResultDto {
+            status: "cancelled".to_string(),
+            tun_status: current,
+            message: "未完成管理员授权，继续使用系统代理模式".to_string(),
+        });
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let Ok(mihomo_path) = crate::state::resolve_mihomo_binary_path() else {
+            return Ok(TunElevationResultDto {
+                status: "needs_manual".to_string(),
+                tun_status: current,
+                message: "未找到 mihomo 内核可执行文件，暂保持系统代理模式".to_string(),
+            });
+        };
+        let path_str = mihomo_path.to_string_lossy().into_owned();
+        let manual_cmd = format!(
+            "sudo setcap cap_net_admin,cap_net_bind_service,cap_net_raw=+ep '{path_str}'"
+        );
+        let setcap_bin = ["setcap", "/usr/sbin/setcap", "/sbin/setcap"]
+            .into_iter()
+            .find(|b| {
+                std::process::Command::new(b)
+                    .arg("-h")
+                    .output()
+                    .is_ok()
+            });
+        let has_pkexec = std::process::Command::new("pkexec")
+            .arg("--version")
+            .output()
+            .is_ok();
+
+        if let (true, Some(setcap_path)) = (has_pkexec, setcap_bin) {
+            let p_clone = path_str.clone();
+            let s_clone = setcap_path.to_string();
+            let out = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("pkexec")
+                    .args([
+                        &s_clone,
+                        "cap_net_admin,cap_net_bind_service,cap_net_raw=+ep",
+                        &p_clone,
+                    ])
+                    .output()
+            })
+            .await;
+
+            match out {
+                Ok(Ok(o)) if o.status.success() => {
+                    let refreshed = state.probe_tun_privilege_status().await;
+                    if refreshed.ready {
+                        let updated = state.db.update_settings(SettingsPatch {
+                            tun_mode: Some(true),
+                            ..Default::default()
+                        })?;
+                        state
+                            .event_bus
+                            .publish(BusEvent::SettingsChanged(updated));
+                        if state.connected.load(Ordering::SeqCst) {
+                            let _ = state.reload_active_mihomo_config().await;
+                        }
+                        return Ok(TunElevationResultDto {
+                            status: "enabled".to_string(),
+                            tun_status: refreshed,
+                            message: "已授予 mihomo cap_net_admin 权限并启用 TUN 模式".to_string(),
+                        });
+                    }
+                }
+                Ok(Ok(o)) if matches!(o.status.code(), Some(126) | Some(127)) => {
+                    return Ok(TunElevationResultDto {
+                        status: "cancelled".to_string(),
+                        tun_status: current,
+                        message: "已取消提权授权，继续使用系统代理模式".to_string(),
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        let mut next_status = state.probe_tun_privilege_status().await;
+        next_status.manual_command = Some(manual_cmd);
+        return Ok(TunElevationResultDto {
+            status: "needs_manual".to_string(),
+            tun_status: next_status,
+            message: "图形提权未完成，可在终端执行下方 setcap 授权命令后再次开启 TUN（当前保持系统代理模式）"
+                .to_string(),
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(TunElevationResultDto {
+            status: "needs_manual".to_string(),
+            tun_status: current,
+            message: "macOS 启用 TUN 需管理员权限运行或配置特权守护进程，当前继续使用系统代理模式"
+                .to_string(),
+        });
+    }
 }
 
 #[tauri::command]

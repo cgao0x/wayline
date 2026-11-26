@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 use ot_ai::AiOrchestrator;
-use ot_core::models::{NetworkSnapshot, RoutingMode, SettingsPatch};
+use ot_core::models::{NetworkSnapshot, RoutingMode, SettingsPatch, TunPrivilegeStatusDto};
 use ot_core::{AppError, AppResult, BusEvent, Database, EventBus};
 use ot_ipc_proto::CoreStartParams;
 use ot_net::compiler::{
@@ -104,6 +104,7 @@ pub struct AppState {
     pub pty_manager: PtySessionManager,
     pub ai_orchestrator: AiOrchestrator,
     pub connected: Arc<AtomicBool>,
+    pub tun_active: Arc<AtomicBool>,
     pub daemon_managed: Arc<AtomicBool>,
     pub active_mixed_port: Arc<AtomicU16>,
     pub last_mixed_port: Arc<AtomicU16>,
@@ -145,6 +146,7 @@ impl AppState {
             pty_manager,
             ai_orchestrator,
             connected: Arc::new(AtomicBool::new(false)),
+            tun_active: Arc::new(AtomicBool::new(false)),
             daemon_managed: Arc::new(AtomicBool::new(false)),
             active_mixed_port: Arc::new(AtomicU16::new(0)),
             last_mixed_port: Arc::new(AtomicU16::new(0)),
@@ -320,6 +322,7 @@ impl AppState {
 
     pub async fn stop_local_mihomo(&self) {
         self.connected.store(false, Ordering::SeqCst);
+        self.tun_active.store(false, Ordering::SeqCst);
         self.active_mixed_port.store(0, Ordering::SeqCst);
         self.active_dns_port.store(0, Ordering::SeqCst);
         *self.mihomo.write().await = None;
@@ -331,7 +334,8 @@ impl AppState {
         }
     }
 
-    /// Connect using current DB settings, dynamically probed ports, and honest TUN -> system proxy fallback.
+    /// Connect using current DB settings, dynamically probed ports, direct elevated/cap TUN,
+    /// ot-daemon TUN, or honest fallback to system proxy.
     pub async fn connect_active_mihomo(&self) -> AppResult<()> {
         let mut settings = self.db.get_settings()?;
         let routes = self.db.list_routes_with_ir()?;
@@ -376,11 +380,36 @@ impl AppState {
                 None,
             )?;
 
+            if has_direct_tun_privilege() {
+                match self
+                    .start_local_mihomo(
+                        &compiled_tun.yaml,
+                        &compiled_tun.controller_addr,
+                        &compiled_tun.controller_secret,
+                        false,
+                        mixed_port,
+                        dns_port,
+                    )
+                    .await
+                {
+                    Ok(client) => {
+                        self.tun_active.store(true, Ordering::SeqCst);
+                        self.sync_selector_target(&client, &settings, &routes, &rules)
+                            .await;
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        tracing::warn!("特权直启 TUN 失败，尝试守护进程或系统代理模式: {err}");
+                    }
+                }
+            }
+
             match self.try_start_daemon_tun(&compiled_tun).await {
                 Ok(client) => {
                     self.sync_selector_target(&client, &settings, &routes, &rules).await;
                     *self.mihomo.write().await = Some(client);
                     *self.prev_traffic_sample.lock().await = None;
+                    self.tun_active.store(true, Ordering::SeqCst);
                     self.daemon_managed.store(true, Ordering::SeqCst);
                     self.active_mixed_port.store(mixed_port, Ordering::SeqCst);
                     self.active_dns_port.store(dns_port, Ordering::SeqCst);
@@ -389,7 +418,7 @@ impl AppState {
                 }
                 Err(reason) => {
                     tracing::warn!(
-                        "ot-daemon TUN 模式不可用，已回退为系统代理模式 (tun=false): {reason}"
+                        "TUN 权限或守护进程暂未就绪，已自动回退为系统代理模式 (tun=false): {reason}"
                     );
                     let updated = self.db.update_settings(SettingsPatch {
                         tun_mode: Some(false),
@@ -424,6 +453,7 @@ impl AppState {
                 dns_port,
             )
             .await?;
+        self.tun_active.store(false, Ordering::SeqCst);
         self.sync_selector_target(&client, &settings, &routes, &rules)
             .await;
         Ok(())
@@ -519,7 +549,8 @@ impl AppState {
         }
 
         let is_daemon = self.daemon_managed.load(Ordering::SeqCst);
-        if settings.tun_mode != is_daemon {
+        let current_tun = self.tun_active.load(Ordering::SeqCst);
+        if settings.tun_mode != current_tun {
             self.connect_active_mihomo().await?;
             let snap = self.build_network_snapshot()?;
             self.event_bus
@@ -559,7 +590,7 @@ impl AppState {
             &rules,
             settings.routing_mode,
             settings.active_route_id.as_deref(),
-            is_daemon,
+            current_tun,
             settings.auto_failover,
             mixed_port,
             dns_port,
@@ -730,6 +761,185 @@ impl AppState {
 
         Ok((client, guard))
     }
+
+    pub async fn probe_tun_privilege_status(&self) -> TunPrivilegeStatusDto {
+        let mihomo_path = resolve_mihomo_binary_path()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+
+        if is_process_elevated() {
+            return TunPrivilegeStatusDto {
+                supported: true,
+                ready: true,
+                mode: "elevated_app".to_string(),
+                needs_elevation: false,
+                mihomo_path,
+                manual_command: None,
+                detail: if cfg!(windows) {
+                    "当前以管理员权限运行，可直接创建 WinTUN 虚拟网卡".to_string()
+                } else {
+                    "当前以 root 权限运行，可直接创建 TUN 虚拟网卡".to_string()
+                },
+            };
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(ref p) = mihomo_path {
+            if linux_mihomo_has_tun_cap(Path::new(p)) {
+                return TunPrivilegeStatusDto {
+                    supported: true,
+                    ready: true,
+                    mode: "linux_cap".to_string(),
+                    needs_elevation: false,
+                    mihomo_path,
+                    manual_command: None,
+                    detail: "已授予 mihomo cap_net_admin 权限，普通用户可直接启用 TUN".to_string(),
+                };
+            }
+        }
+
+        if tokio::time::timeout(Duration::from_millis(800), self.daemon.core_status())
+            .await
+            .is_ok_and(|r| r.is_ok())
+        {
+            return TunPrivilegeStatusDto {
+                supported: true,
+                ready: true,
+                mode: "daemon".to_string(),
+                needs_elevation: false,
+                mihomo_path,
+                manual_command: None,
+                detail: "ot-daemon 特权守护进程已连接，可直接启用 TUN 模式".to_string(),
+            };
+        }
+
+        #[cfg(windows)]
+        let (manual_command, detail) = (
+            None,
+            "Windows 启用 TUN 需要管理员权限；点击开关或授权按钮可通过 UAC 一键提权并重启启用"
+                .to_string(),
+        );
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let (manual_command, detail) = {
+            let cmd = mihomo_path.as_deref().map(|p| {
+                format!("sudo setcap cap_net_admin,cap_net_bind_service,cap_net_raw=+ep '{p}'")
+            });
+            (
+                cmd,
+                "Linux 普通用户启用 TUN 需一次性授予 mihomo cap_net_admin 能力（支持图形化一键提权授权）"
+                    .to_string(),
+            )
+        };
+        #[cfg(target_os = "macos")]
+        let (manual_command, detail) = (
+            None,
+            "macOS 启用 TUN 需管理员权限，可点击按钮授权或继续使用系统代理模式".to_string(),
+        );
+
+        TunPrivilegeStatusDto {
+            supported: true,
+            ready: false,
+            mode: "needs_elevation".to_string(),
+            needs_elevation: true,
+            mihomo_path,
+            manual_command,
+            detail,
+        }
+    }
+}
+
+pub fn resolve_mihomo_binary_path() -> AppResult<PathBuf> {
+    find_mihomo_binary()
+}
+
+pub fn is_process_elevated() -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn CloseHandle(h: *mut c_void) -> i32;
+        }
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn OpenProcessToken(
+                process_handle: *mut c_void,
+                desired_access: u32,
+                token_handle: *mut *mut c_void,
+            ) -> i32;
+            fn GetTokenInformation(
+                token_handle: *mut c_void,
+                token_info_class: u32,
+                token_info: *mut c_void,
+                token_info_length: u32,
+                return_length: *mut u32,
+            ) -> i32;
+        }
+        const TOKEN_QUERY: u32 = 0x0008;
+        const TOKEN_ELEVATION: u32 = 20;
+        let mut token: *mut c_void = std::ptr::null_mut();
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 || token.is_null() {
+                return false;
+            }
+            let mut elevated: u32 = 0;
+            let mut ret_len: u32 = 0;
+            let ok = GetTokenInformation(
+                token,
+                TOKEN_ELEVATION,
+                (&mut elevated as *mut u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+                &mut ret_len,
+            );
+            CloseHandle(token);
+            ok != 0 && elevated != 0
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self")
+            .map(|m| m.uid() == 0)
+            .unwrap_or(false)
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        Command::new("id")
+            .arg("-u")
+            .output()
+            .ok()
+            .is_some_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "0")
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn linux_mihomo_has_tun_cap(path: &Path) -> bool {
+    for bin in ["getcap", "/usr/sbin/getcap", "/sbin/getcap"] {
+        if let Ok(out) = Command::new(bin).arg(path).output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if text.contains("cap_net_admin") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn has_direct_tun_privilege() -> bool {
+    if is_process_elevated() {
+        return true;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        return resolve_mihomo_binary_path()
+            .ok()
+            .is_some_and(|p| linux_mihomo_has_tun_cap(&p));
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
 pub(crate) fn find_mihomo_binary() -> AppResult<PathBuf> {

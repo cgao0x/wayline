@@ -546,16 +546,12 @@ fn read_mihomo_log_tail(path: &Path) -> String {
 }
 
 fn spawn_mihomo_process(bin: &Path, cfg_path: &Path) -> std::io::Result<Child> {
-    let runtime_dir = cfg_path.parent().unwrap_or_else(|| Path::new("."));
+    let runtime_dir = cfg_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let _ = std::fs::create_dir_all(runtime_dir);
     let log_path = mihomo_log_path(cfg_path);
-    let (stdout_cfg, stderr_cfg) = match std::fs::File::create(&log_path) {
-        Ok(file) => match file.try_clone() {
-            Ok(err_file) => (Stdio::from(file), Stdio::from(err_file)),
-            Err(_) => (Stdio::null(), Stdio::null()),
-        },
-        Err(_) => (Stdio::null(), Stdio::null()),
-    };
 
     let mut cmd = TokioCommand::new(bin);
     cmd.arg("-d")
@@ -563,9 +559,24 @@ fn spawn_mihomo_process(bin: &Path, cfg_path: &Path) -> std::io::Result<Child> {
         .arg("-f")
         .arg(cfg_path)
         .stdin(Stdio::null())
-        .stdout(stdout_cfg)
-        .stderr(stderr_cfg)
         .kill_on_drop(true);
+
+    if let Ok(log_file) = std::fs::File::create(&log_path) {
+        if let Ok(err_file) = log_file.try_clone() {
+            cmd.stdout(Stdio::from(log_file)).stderr(Stdio::from(err_file));
+        } else {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
     cmd.spawn()
 }
 
@@ -639,10 +650,22 @@ async fn connect_controller_stream(addr: &str) -> Result<Box<dyn AsyncIo>, Strin
     }
     #[cfg(windows)]
     {
-        let pipe = tokio::net::windows::named_pipe::ClientOptions::new()
-            .open(addr)
-            .map_err(|e| format!("failed to connect mihomo Named Pipe {addr}: {e}"))?;
-        Ok(Box::new(pipe))
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let mut last_err = None;
+        for _ in 0..80 {
+            match tokio::net::windows::named_pipe::ClientOptions::new().open(addr) {
+                Ok(pipe) => return Ok(Box::new(pipe)),
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                    last_err = Some(e);
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(e) => {
+                    return Err(format!("failed to connect mihomo Named Pipe {addr}: {e}"));
+                }
+            }
+        }
+        let e = last_err.unwrap_or_else(|| std::io::Error::from_raw_os_error(ERROR_PIPE_BUSY));
+        Err(format!("failed to connect mihomo Named Pipe {addr} (busy timeout): {e}"))
     }
 }
 

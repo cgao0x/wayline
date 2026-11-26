@@ -39,6 +39,8 @@ import {
   type TrafficFrame,
   type TrafficPolicy,
   type TrafficRuleDto,
+  type TunElevationResultDto,
+  type TunPrivilegeStatusDto,
   type UnsubscribeFn,
   type UpdateServerParams,
 } from '@/types/ipc';
@@ -3137,6 +3139,34 @@ export async function sys_reset_demo(): Promise<void> {
   sim = createInitialSimState();
 }
 
+export async function sys_get_tun_status(): Promise<TunPrivilegeStatusDto> {
+  if (isTauriRuntime()) {
+    return invokeTauri<TunPrivilegeStatusDto>('sys_get_tun_status');
+  }
+  return {
+    supported: true,
+    ready: true,
+    mode: 'elevated_app',
+    needs_elevation: false,
+    mihomo_path: null,
+    manual_command: null,
+    detail: '浏览器演示模式',
+  };
+}
+
+export async function sys_enable_tun_with_elevation(): Promise<TunElevationResultDto> {
+  if (isTauriRuntime()) {
+    return invokeTauri<TunElevationResultDto>('sys_enable_tun_with_elevation');
+  }
+  sim.settings.tun_mode = true;
+  sim.tun_enabled = true;
+  return {
+    status: 'enabled',
+    tun_status: await sys_get_tun_status(),
+    message: '已开启 TUN 虚拟网卡接管模式',
+  };
+}
+
 export const bridge = {
   isTauriRuntime,
   net_get_snapshot,
@@ -3177,6 +3207,8 @@ export const bridge = {
   ai_deploy_dual_path_node,
   sys_get_settings,
   sys_update_settings,
+  sys_get_tun_status,
+  sys_enable_tun_with_elevation,
   sys_set_secret,
   sys_trigger_sync,
   sys_get_audit_logs,

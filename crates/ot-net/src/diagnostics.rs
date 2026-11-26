@@ -464,8 +464,10 @@ where
     Ok(())
 }
 
-const DEFAULT_DELAY_TEST_URL: &str = "http://www.gstatic.com/generate_204";
+const DEFAULT_DELAY_TEST_URL: &str = "https://www.gstatic.com/generate_204";
+const FALLBACK_DELAY_TEST_URL: &str = "https://cp.cloudflare.com/generate_204";
 const DEFAULT_DELAY_TIMEOUT_MS: u32 = 5000;
+const FALLBACK_DELAY_TIMEOUT_MS: u32 = 4000;
 
 async fn measure_route_rtt(
     proxy_name: &str,
@@ -473,13 +475,37 @@ async fn measure_route_rtt(
     mihomo: Option<&MihomoClient>,
 ) -> Option<u32> {
     if let Some(client) = mihomo {
-        return match client
+        match client
             .delay_test(proxy_name, DEFAULT_DELAY_TEST_URL, DEFAULT_DELAY_TIMEOUT_MS)
             .await
         {
-            Ok(delay) => Some(delay.max(1)),
-            Err(_) => None,
-        };
+            Ok(delay) => return Some(delay.max(1)),
+            Err(primary_err) => {
+                tracing::debug!(
+                    proxy = proxy_name,
+                    error = %primary_err,
+                    "primary HTTPS delay probe failed, retrying fallback"
+                );
+                return match client
+                    .delay_test(
+                        proxy_name,
+                        FALLBACK_DELAY_TEST_URL,
+                        FALLBACK_DELAY_TIMEOUT_MS,
+                    )
+                    .await
+                {
+                    Ok(delay) => Some(delay.max(1)),
+                    Err(fallback_err) => {
+                        tracing::debug!(
+                            proxy = proxy_name,
+                            error = %fallback_err,
+                            "fallback HTTPS delay probe failed"
+                        );
+                        None
+                    }
+                };
+            }
+        }
     }
 
     // Fallback when no mihomo binary exists: send a real application-layer

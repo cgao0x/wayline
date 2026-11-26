@@ -155,6 +155,24 @@ pub struct AuditLogDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TunPrivilegeStatusDto {
+    pub supported: bool,
+    pub ready: bool,
+    pub mode: String,
+    pub needs_elevation: bool,
+    pub mihomo_path: Option<String>,
+    pub manual_command: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TunElevationResultDto {
+    pub status: String,
+    pub tun_status: TunPrivilegeStatusDto,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AuditExportResultDto {
     pub path: String,
     pub count: u32,

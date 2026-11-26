@@ -32,7 +32,7 @@ async fn main() {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(resolve_mihomo_binary);
+        .unwrap_or_else(resolve_default_mihomo_bin);
     let allowed_uid = std::env::var("OPENTRUTH_ALLOWED_UID")
         .ok()
         .and_then(|s| s.parse::<u32>().ok());
@@ -86,36 +86,6 @@ async fn main() {
             }
         }
     }
-}
-
-fn resolve_mihomo_binary() -> PathBuf {
-    let names: &[&str] = if cfg!(windows) {
-        &["mihomo.exe"]
-    } else {
-        &["mihomo", "verge-mihomo"]
-    };
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for name in names {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return candidate;
-                }
-            }
-        }
-    }
-    #[cfg(unix)]
-    {
-        for dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
-            for name in names {
-                let candidate = std::path::Path::new(dir).join(name);
-                if candidate.is_file() {
-                    return candidate;
-                }
-            }
-        }
-    }
-    PathBuf::from(names[0])
 }
 
 async fn shutdown_signal() {
@@ -181,4 +151,44 @@ fn init_minimal_logger() {
     }
 
     let _ = tracing::subscriber::set_global_default(StderrSubscriber);
+}
+
+fn resolve_default_mihomo_bin() -> PathBuf {
+    let names: &[&str] = if cfg!(windows) {
+        &["mihomo.exe"]
+    } else {
+        &["mihomo", "verge-mihomo"]
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        for dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
+            for name in names {
+                let candidate = std::path::Path::new(dir).join(name);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    PathBuf::from(names[0])
 }

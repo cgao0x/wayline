@@ -144,9 +144,9 @@ fn create_windows_pipe_instance(
     opts.first_pipe_instance(first_instance)
         .reject_remote_clients(true);
 
-    // SDDL: Allow full access strictly to LocalSystem (SY), Builtin Administrators (BA),
-    // and Creator/Owner (OW) — blocking non-owner local processes.
-    let sddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)";
+    // SDDL: Allow full access to LocalSystem (SY), Builtin Administrators (BA),
+    // Creator/Owner (OW), and Interactive Users (IU) so unprivileged ot-app can control elevated daemon.
+    let sddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;GA;;;IU)";
     if let Some(mut sec_desc) = WinSecurityAttributes::from_sddl(sddl) {
         // SAFETY: `sec_desc.as_raw_ptr()` points to a valid `SECURITY_ATTRIBUTES`
         // for the duration of `create_with_security_attributes_raw`.

@@ -1043,6 +1043,8 @@ fn is_non_physical_interface(name: &str) -> bool {
     lower == "lo"
         || lower == "meta"
         || lower == "mihomo"
+        || lower == "opentruth"
+        || lower.starts_with("ot-tun")
         || lower.starts_with("tun")
         || lower.starts_with("utun")
         || lower.starts_with("tap")
@@ -1057,10 +1059,27 @@ fn is_non_physical_interface(name: &str) -> bool {
         || lower.starts_with("sing")
         || lower.starts_with("flclash")
         || lower.starts_with("nekobox")
+        || lower.starts_with("vethernet")
+        || lower.starts_with("local area connection*")
+        || name.starts_with("本地连接*")
+        || lower.contains("loopback")
+        || lower.contains("bluetooth")
+        || name.contains("蓝牙")
+        || lower.contains("vmware")
+        || lower.contains("virtualbox")
+        || lower.contains("hyper-v")
+        || lower.contains("wintun")
+        || lower.contains("zerotier")
+        || lower.contains("radmin")
+        || lower.contains("teredo")
+        || lower.contains("isatap")
 }
 
 fn is_external_proxy_tun_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
+    if lower == "opentruth" || lower.starts_with("ot-tun") {
+        return false;
+    }
     lower == "meta"
         || lower == "mihomo"
         || lower.starts_with("utun")
@@ -1069,6 +1088,7 @@ fn is_external_proxy_tun_name(name: &str) -> bool {
         || lower.starts_with("sing-tun")
         || lower.starts_with("flclash")
         || lower.starts_with("nekobox")
+        || lower.starts_with("wintun")
 }
 
 fn is_fake_ip_cidr_hex(dest_hex: &str) -> bool {
@@ -1153,7 +1173,89 @@ fn is_sysfs_virtual_interface(iface: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Detect the lowest-metric UP physical egress interface on Linux (e.g. `eth0`, `wlan0`)
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn next_ws_token(s: &str) -> Option<(&str, &str)> {
+    let trimmed = s.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.find(char::is_whitespace) {
+        Some(idx) => Some((&trimmed[..idx], &trimmed[idx..])),
+        None => Some((trimmed, "")),
+    }
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_windows_netsh_interfaces(output: &str) -> Vec<(u32, String, bool)> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let Some((idx_str, rest)) = next_ws_token(line) else {
+            continue;
+        };
+        let Some((metric_str, rest)) = next_ws_token(rest) else {
+            continue;
+        };
+        let Some((mtu_str, rest)) = next_ws_token(rest) else {
+            continue;
+        };
+        let Some((state, rest)) = next_ws_token(rest) else {
+            continue;
+        };
+        if idx_str.parse::<u32>().is_err() || mtu_str.parse::<u32>().is_err() {
+            continue;
+        }
+        let Ok(metric) = metric_str.parse::<u32>() else {
+            continue;
+        };
+        let name = rest.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let connected = state.eq_ignore_ascii_case("connected") || state == "已连接";
+        out.push((metric, name.to_string(), connected));
+    }
+    out
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_default_physical_interface_from_windows_netsh(output: &str) -> Option<String> {
+    let mut best: Option<(u32, String)> = None;
+    for (metric, name, connected) in parse_windows_netsh_interfaces(output) {
+        if !connected || is_non_physical_interface(&name) {
+            continue;
+        }
+        match &best {
+            Some((best_metric, _)) if metric >= *best_metric => {}
+            _ => best = Some((metric, name)),
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_external_tun_from_windows_netsh(output: &str) -> Option<String> {
+    parse_windows_netsh_interfaces(output)
+        .into_iter()
+        .find(|(_, name, connected)| *connected && is_external_proxy_tun_name(name))
+        .map(|(_, name, _)| name)
+}
+
+#[cfg(windows)]
+fn query_windows_netsh_interfaces() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("cmd")
+        .args(["/C", "chcp 65001 >nul && netsh interface ipv4 show interfaces"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Detect the lowest-metric UP physical egress interface (e.g. `eth0`, `wlan0`, `WLAN`)
 /// so unprivileged proxy/benchmark sockets can bypass conflicting third-party TUN rules.
 pub fn detect_default_physical_interface() -> Option<String> {
     #[cfg(target_os = "linux")]
@@ -1161,7 +1263,12 @@ pub fn detect_default_physical_interface() -> Option<String> {
         let proc_route = std::fs::read_to_string("/proc/net/route").ok()?;
         parse_default_physical_interface_from_proc_route(&proc_route, is_sysfs_virtual_interface)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let netsh = query_windows_netsh_interfaces()?;
+        parse_default_physical_interface_from_windows_netsh(&netsh)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         None
     }
@@ -1189,7 +1296,12 @@ pub fn detect_external_tun_interface() -> Option<String> {
         }
         None
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let netsh = query_windows_netsh_interfaces()?;
+        parse_external_tun_from_windows_netsh(&netsh)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         None
     }
@@ -1259,7 +1371,7 @@ pub fn compile_runtime_yaml(
                         if failover_active { "fallback" } else { "select" }.into(),
                     );
                     if failover_active {
-                        grp.insert("url".into(), "http://www.gstatic.com/generate_204".into());
+                        grp.insert("url".into(), "https://www.gstatic.com/generate_204".into());
                         grp.insert("interval".into(), 20.into());
                         grp.insert("timeout".into(), 3000.into());
                         grp.insert("lazy".into(), false.into());
@@ -1307,7 +1419,7 @@ pub fn compile_runtime_yaml(
         let mut auto_grp = serde_yaml::Mapping::new();
         auto_grp.insert("name".into(), "AUTO-FAILOVER".into());
         auto_grp.insert("type".into(), "fallback".into());
-        auto_grp.insert("url".into(), "http://www.gstatic.com/generate_204".into());
+        auto_grp.insert("url".into(), "https://www.gstatic.com/generate_204".into());
         auto_grp.insert("interval".into(), 20.into());
         auto_grp.insert("timeout".into(), 3000.into());
         auto_grp.insert("lazy".into(), false.into());
@@ -1388,9 +1500,10 @@ pub fn compile_runtime_yaml(
     // TUN configuration
     let mut tun = serde_yaml::Mapping::new();
     tun.insert("enable".into(), tun_enabled.into());
-    if cfg!(target_os = "linux") {
-        tun.insert("device".into(), "ot-tun0".into());
-    }
+    #[cfg(windows)]
+    tun.insert("device".into(), "OpenTruth".into());
+    #[cfg(target_os = "linux")]
+    tun.insert("device".into(), "ot-tun0".into());
     tun.insert(
         "stack".into(),
         if cfg!(target_os = "linux") {
@@ -1429,17 +1542,22 @@ pub fn compile_runtime_yaml(
         "default-nameserver".into(),
         serde_yaml::Value::Sequence(vec!["223.5.5.5".into(), "119.29.29.29".into()]),
     );
+    // Use IP-based DoH (port 443) for proxy server and direct lookups so external TUN
+    // `dns-hijack: any:53` rules cannot return Fake-IPs (`198.18.0.x`) for proxy domains.
     dns.insert(
         "proxy-server-nameserver".into(),
         serde_yaml::Value::Sequence(vec![
-            "223.5.5.5".into(),
-            "119.29.29.29".into(),
-            "1.1.1.1".into(),
+            "https://223.5.5.5/dns-query".into(),
+            "https://223.6.6.6/dns-query".into(),
+            "https://1.12.12.12/dns-query".into(),
         ]),
     );
     dns.insert(
         "direct-nameserver".into(),
-        serde_yaml::Value::Sequence(vec!["223.5.5.5".into(), "119.29.29.29".into()]),
+        serde_yaml::Value::Sequence(vec![
+            "https://223.5.5.5/dns-query".into(),
+            "https://223.6.6.6/dns-query".into(),
+        ]),
     );
     dns.insert(
         "nameserver".into(),
@@ -1832,6 +1950,7 @@ proxies:
         assert!(compiled.yaml.contains("Plain-VLESS (r-sub-dup001)"));
         assert!(compiled.yaml.contains("Trojan-Edge"));
         assert!(compiled.yaml.contains("proxy-server-nameserver"));
+        assert!(compiled.yaml.contains("https://223.5.5.5/dns-query"));
         assert!(compiled.yaml.contains("fallback-filter:"));
         assert!(compiled.yaml.contains("geoip: false"));
         assert!(compiled.yaml.contains("store-selected: false"));
@@ -1894,5 +2013,45 @@ docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
             Some("wlan0")
         );
         assert_eq!(parse_external_tun_from_proc_route(clean_host), None);
+    }
+
+    #[test]
+    fn parses_windows_netsh_for_physical_egress_and_external_tun() {
+        let with_meta = "\
+Idx     Met         MTU          State                Name
+---  ----------  ----------  ------------  ---------------------------
+  1          75  4294967295  connected     Loopback Pseudo-Interface 1
+ 36           0        9000  connected     Meta
+ 17          40        1500  connected     WLAN
+  8          65        1500  disconnected  蓝牙网络连接
+ 12          25        1500  disconnected  本地连接* 1
+  7           5        1500  disconnected  以太网
+ 18          25        1500  disconnected  本地连接* 2
+";
+        assert_eq!(
+            parse_default_physical_interface_from_windows_netsh(with_meta).as_deref(),
+            Some("WLAN")
+        );
+        assert_eq!(
+            parse_external_tun_from_windows_netsh(with_meta).as_deref(),
+            Some("Meta")
+        );
+
+        let with_opentruth_tun = "\
+Idx     Met         MTU          State                Name
+---  ----------  ----------  ------------  ---------------------------
+  1          75  4294967295  connected     Loopback Pseudo-Interface 1
+ 42           0        9000  connected     OpenTruth
+  7           5        1500  connected     以太网
+ 17          40        1500  connected     WLAN
+";
+        assert_eq!(
+            parse_default_physical_interface_from_windows_netsh(with_opentruth_tun).as_deref(),
+            Some("以太网")
+        );
+        assert_eq!(
+            parse_external_tun_from_windows_netsh(with_opentruth_tun),
+            None
+        );
     }
 }

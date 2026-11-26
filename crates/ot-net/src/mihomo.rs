@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use ot_core::models::{ActiveConnectionItem, TrafficPolicy};
 use ot_core::{AppError, AppResult};
 
-const MIHOMO_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const MIHOMO_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Default mihomo control socket / pipe address per OS.
 pub fn default_mihomo_controller_addr() -> String {
@@ -171,15 +171,32 @@ impl MihomoClient {
         }
         #[cfg(windows)]
         {
-            let client = tokio::net::windows::named_pipe::ClientOptions::new()
-                .open(&self.controller_addr)
-                .map_err(|e| AppError::KernelError {
-                    message: format!(
-                        "failed to connect mihomo Named Pipe {}: {e}",
-                        self.controller_addr
-                    ),
-                })?;
-            Ok(Box::new(client))
+            const ERROR_PIPE_BUSY: i32 = 231;
+            let mut last_err = None;
+            for _ in 0..80 {
+                match tokio::net::windows::named_pipe::ClientOptions::new().open(&self.controller_addr) {
+                    Ok(client) => return Ok(Box::new(client)),
+                    Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                        last_err = Some(e);
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    Err(e) => {
+                        return Err(AppError::KernelError {
+                            message: format!(
+                                "failed to connect mihomo Named Pipe {}: {e}",
+                                self.controller_addr
+                            ),
+                        });
+                    }
+                }
+            }
+            let e = last_err.unwrap_or_else(|| std::io::Error::from_raw_os_error(ERROR_PIPE_BUSY));
+            Err(AppError::KernelError {
+                message: format!(
+                    "failed to connect mihomo Named Pipe {} (busy timeout): {e}",
+                    self.controller_addr
+                ),
+            })
         }
     }
 
@@ -533,5 +550,63 @@ mod tests {
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&tmpd);
         assert!(ok, "live mihomo UDS readiness check failed");
+    }
+
+    #[tokio::test]
+    async fn live_mihomo_windows_pipe_handles_concurrent_requests() {
+        #[cfg(windows)]
+        {
+            let exe = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/release/mihomo.exe");
+            if !exe.is_file() {
+                return;
+            }
+            let tmpd = std::env::temp_dir().join(format!("ot-mihomo-pipe-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&tmpd).unwrap();
+            let pipe = format!(r"\\.\pipe\ot-test-pipe-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+            let cfg_path = tmpd.join("cfg.yaml");
+            let secret = "test-secret-token";
+            let yaml = format!(
+                "mixed-port: 0\nallow-lan: false\nmode: rule\nlog-level: warning\nexternal-controller-pipe: {pipe}\nsecret: {secret}\nproxies:\n  - name: stub\n    type: ss\n    server: 127.0.0.1\n    port: 8388\n    cipher: aes-256-gcm\n    password: pass\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - stub\n      - DIRECT\n"
+            );
+            std::fs::write(&cfg_path, yaml).unwrap();
+
+            use std::os::windows::process::CommandExt;
+            let mut child = std::process::Command::new(&exe)
+                .arg("-d")
+                .arg(&tmpd)
+                .arg("-f")
+                .arg(&cfg_path)
+                .creation_flags(0x0800_0000)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+
+            let client = MihomoClient::new(pipe.clone(), secret);
+            let mut ready = false;
+            for _ in 0..40 {
+                if client.ping().await.is_ok() {
+                    ready = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if ready {
+                let mut tasks = Vec::new();
+                for _ in 0..8 {
+                    let c = client.clone();
+                    tasks.push(tokio::spawn(async move { c.get_connections().await }));
+                }
+                for t in tasks {
+                    let res = t.await.unwrap();
+                    assert!(res.is_ok(), "concurrent pipe request failed: {:?}", res.err());
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&tmpd);
+            assert!(ready, "live mihomo Named Pipe readiness check failed");
+        }
     }
 }

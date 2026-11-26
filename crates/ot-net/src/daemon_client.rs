@@ -97,15 +97,32 @@ impl DaemonClient {
         }
         #[cfg(windows)]
         {
-            let pipe = tokio::net::windows::named_pipe::ClientOptions::new()
-                .open(&self.endpoint)
-                .map_err(|e| AppError::DaemonUnavailable {
-                    reason: format!(
-                        "failed to connect daemon Named Pipe {}: {e}",
-                        self.endpoint
-                    ),
-                })?;
-            Ok(Box::new(pipe))
+            const ERROR_PIPE_BUSY: i32 = 231;
+            let mut last_err = None;
+            for _ in 0..80 {
+                match tokio::net::windows::named_pipe::ClientOptions::new().open(&self.endpoint) {
+                    Ok(pipe) => return Ok(Box::new(pipe)),
+                    Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                        last_err = Some(e);
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                    Err(e) => {
+                        return Err(AppError::DaemonUnavailable {
+                            reason: format!(
+                                "failed to connect daemon Named Pipe {}: {e}",
+                                self.endpoint
+                            ),
+                        });
+                    }
+                }
+            }
+            let e = last_err.unwrap_or_else(|| std::io::Error::from_raw_os_error(ERROR_PIPE_BUSY));
+            Err(AppError::DaemonUnavailable {
+                reason: format!(
+                    "failed to connect daemon Named Pipe {} (busy timeout): {e}",
+                    self.endpoint
+                ),
+            })
         }
     }
 

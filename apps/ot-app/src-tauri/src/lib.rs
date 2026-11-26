@@ -60,6 +60,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::sys::sys_get_settings,
         commands::sys::sys_list_configured_secrets,
         commands::sys::sys_update_settings,
+        commands::sys::sys_get_tun_status,
+        commands::sys::sys_enable_tun_with_elevation,
         commands::sys::sys_set_secret,
         commands::sys::sys_trigger_sync,
         commands::sys::sys_get_audit_logs,
@@ -78,12 +80,30 @@ pub fn run() {
         )
         .init();
 
-    let instance_guard = match single_instance::acquire_or_notify_existing() {
-        single_instance::SingleInstanceOutcome::Primary(guard) => guard,
-        single_instance::SingleInstanceOutcome::NotifiedExisting => {
-            tracing::info!("检测到已运行的 OpenTruth 实例，已唤醒现有窗口");
-            return;
+    let enable_tun_flag = std::env::args().any(|a| a == "--enable-tun");
+    let mut instance_guard_opt = None;
+    let max_attempts = if enable_tun_flag { 30 } else { 1 };
+    for attempt in 0..max_attempts {
+        match single_instance::acquire_or_notify_existing() {
+            single_instance::SingleInstanceOutcome::Primary(guard) => {
+                instance_guard_opt = Some(guard);
+                break;
+            }
+            single_instance::SingleInstanceOutcome::NotifiedExisting => {
+                if enable_tun_flag && attempt + 1 < max_attempts {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    continue;
+                }
+                tracing::info!("检测到已运行的 OpenTruth 实例，已唤醒现有窗口");
+                return;
+            }
         }
+    }
+    if enable_tun_flag {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let Some(instance_guard) = instance_guard_opt else {
+        return;
     };
     let instance_guard_slot = std::sync::Mutex::new(Some(instance_guard));
 
@@ -129,10 +149,18 @@ pub fn run() {
             let app_state = AppState::initialize(db_path)
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
-            let settings = app_state
+            let mut settings = app_state
                 .db
                 .get_settings()
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            if enable_tun_flag && state::has_direct_tun_privilege() {
+                if let Ok(updated) = app_state.db.update_settings(ot_core::models::SettingsPatch {
+                    tun_mode: Some(true),
+                    ..Default::default()
+                }) {
+                    settings = updated;
+                }
+            }
             app_state
                 .heartbeat_ctrl
                 .set_keepalive_on_exit(settings.keepalive_on_exit);
@@ -198,7 +226,7 @@ pub fn run() {
 
             setup_system_tray(app, quit_setup, cleanup_setup)?;
             desktop_integration::ensure_linux_desktop_integration();
-            let auto_connect = settings.auto_launch
+            let auto_connect = (settings.auto_launch || enable_tun_flag)
                 && !app_state
                     .db
                     .list_routes()

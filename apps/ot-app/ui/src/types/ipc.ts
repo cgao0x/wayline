@@ -517,6 +517,22 @@ export interface DaemonStatusDto {
   can_auto_install: boolean;
 }
 
+export interface TunPrivilegeStatusDto {
+  supported: boolean;
+  ready: boolean;
+  mode: string;
+  needs_elevation: boolean;
+  mihomo_path: string | null;
+  manual_command: string | null;
+  detail: string;
+}
+
+export interface TunElevationResultDto {
+  status: 'enabled' | 'relaunching' | 'cancelled' | 'needs_manual';
+  tun_status: TunPrivilegeStatusDto;
+  message: string;
+}
+
 // -----------------------------------------------------------------------------
 // Channel & UI Metadata Helpers
 // -----------------------------------------------------------------------------
