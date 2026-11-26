@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/i18n';
 import { SshTerminal } from '@/components/SshTerminal';
 import '@/styles/views.css';
 
@@ -75,6 +76,7 @@ export const ServersView: React.FC = () => {
   const openEditServerModal = useAppStore((s) => s.openEditServerModal);
   const openDeleteServerModal = useAppStore((s) => s.openDeleteServerModal);
   const pushToast = useAppStore((s) => s.pushToast);
+  const { t } = useI18n();
 
   const [mountedTerminalIds, setMountedTerminalIds] = useState<string[]>([]);
   const [hostSearch, setHostSearch] = useState('');
@@ -130,17 +132,15 @@ export const ServersView: React.FC = () => {
   if (!selectedServer) {
     return (
       <div className="empty-state-card">
-        <div className="empty-state-title">暂无已接入的云端主机</div>
-        <div className="empty-state-desc">
-          通过 SSH TOFU 公钥指纹核验接入服务器，即可查看实时遥测、管理守护进程并协同 AI 排错。
-        </div>
+        <div className="empty-state-title">{t('servers.emptyTitle')}</div>
+        <div className="empty-state-desc">{t('servers.emptyDesc')}</div>
         <button
           type="button"
           className="btn btn-primary"
           onClick={() => openModal('addServer')}
         >
           <Plus size={13} aria-hidden="true" />
-          <span>接入云端主机</span>
+          <span>{t('servers.emptyAddBtn')}</span>
         </button>
       </div>
     );
@@ -181,6 +181,8 @@ export const ServersView: React.FC = () => {
     <>
       <div
         className={`server-list-panel${
+          listCollapsed ? ' list-collapsed' : ''
+        }${
           !detailExpanded
             ? ' expanded-list'
             : serverSubTab === 'shell'
@@ -191,11 +193,15 @@ export const ServersView: React.FC = () => {
         <div className="server-list-head">
           <div className="server-list-head-left">
             <span className="server-list-heading">
-              主机列表 ({filteredServers.length}
+              {t('servers.hostList')} ({filteredServers.length}
               {hostSearch.trim() ? `/${servers.length}` : ''})
             </span>
             <span className="server-list-summary tabular">
-              在线 {onlineCount}/{servers.length} · 平均负载 {avgLoad} · TOFU
+              {t('servers.fleetSummary', {
+                online: onlineCount,
+                total: servers.length,
+                load: avgLoad,
+              })}
             </span>
           </div>
 
@@ -209,8 +215,8 @@ export const ServersView: React.FC = () => {
               <input
                 type="text"
                 className="server-list-search-input"
-                placeholder="筛选主机名 / IP / 区域…"
-                aria-label="筛选云端主机"
+                placeholder={t('servers.searchPlaceholder')}
+                aria-label={t('servers.searchPlaceholder')}
                 spellCheck={false}
                 autoComplete="off"
                 value={hostSearch}
@@ -223,7 +229,7 @@ export const ServersView: React.FC = () => {
                 <button
                   type="button"
                   className="server-list-search-clear"
-                  aria-label="清除主机筛选"
+                  aria-label={t('routes.clearFilter')}
                   onClick={() => setHostSearch('')}
                 >
                   <X size={11} aria-hidden="true" />
@@ -242,7 +248,11 @@ export const ServersView: React.FC = () => {
               ) : (
                 <ChevronUp size={12} aria-hidden="true" />
               )}
-              <span>{listCollapsed ? `展开 (${servers.length})` : '收起列表'}</span>
+              <span>
+                {listCollapsed
+                  ? t('servers.expandList', { count: servers.length })
+                  : t('servers.collapseList')}
+              </span>
             </button>
           </div>
         </div>
@@ -318,20 +328,20 @@ export const ServersView: React.FC = () => {
                       }}
                     >
                       <TerminalIcon size={11} aria-hidden="true" />
-                      <span>终端</span>
+                      <span>{t('servers.rowTermBtn')}</span>
                     </button>
                   </div>
                 );
               })
             ) : (
               <div className="server-list-empty">
-                <span>未找到匹配「{hostSearch}」的主机</span>
+                <span>{t('servers.noMatch', { query: hostSearch })}</span>
                 <button
                   type="button"
                   className="btn btn-ghost btn-compact"
                   onClick={() => setHostSearch('')}
                 >
-                  清除筛选
+                  {t('routes.clearFilter')}
                 </button>
               </div>
             )}
@@ -341,9 +351,38 @@ export const ServersView: React.FC = () => {
 
       <div
         className={`servers-workspace ${
+          detailExpanded ? 'is-expanded' : 'is-docked'
+        } ${
           detailExpanded && serverSubTab === 'shell' ? 'is-shell' : 'is-services'
         }`}
       >
+        <div className="drawer-pull-bar">
+          <button
+            type="button"
+            className="drawer-pull-pill"
+            aria-expanded={detailExpanded}
+            title={
+              detailExpanded
+                ? serverSubTab === 'shell'
+                  ? t('servers.drawerHideShell')
+                  : t('servers.drawerHideServices')
+                : t('servers.drawerExpand', { count: selectedServer.services.length })
+            }
+            onClick={() => setDetailExpanded((v) => !v)}
+          >
+            <TripleChevronIcon direction={detailExpanded ? 'down' : 'up'} />
+            <span>
+              {detailExpanded
+                ? serverSubTab === 'shell'
+                  ? t('servers.drawerHideShell')
+                  : t('servers.drawerHideServices')
+                : t('servers.drawerExpand', {
+                    count: selectedServer.services.length,
+                  })}
+            </span>
+          </button>
+        </div>
+
         <div className="inspector-head-compact">
           <div className="inspector-head-left">
             <h2 className="inspector-title">
@@ -392,7 +431,7 @@ export const ServersView: React.FC = () => {
               }}
             >
               <Sparkles size={12} aria-hidden="true" />
-              <span>AI 巡检</span>
+              <span>{t('servers.aiInspect')}</span>
             </button>
             <button
               type="button"
@@ -409,8 +448,8 @@ export const ServersView: React.FC = () => {
               <TerminalIcon size={12} aria-hidden="true" />
               <span>
                 {detailExpanded && serverSubTab === 'shell'
-                  ? '收起 SSH 终端'
-                  : '打开 SSH 终端'}
+                  ? t('servers.hideSsh')
+                  : t('servers.openSsh')}
               </span>
             </button>
             <button
@@ -422,7 +461,11 @@ export const ServersView: React.FC = () => {
               <span className={isRefreshing ? 'spin' : ''}>
                 <RefreshCw size={12} aria-hidden="true" />
               </span>
-              <span>{isRefreshing ? '刷新中…' : '刷新遥测'}</span>
+              <span>
+                {isRefreshing
+                  ? t('servers.refreshing')
+                  : t('servers.refreshTelemetry')}
+              </span>
             </button>
 
             <Tooltip.Root>
@@ -430,16 +473,16 @@ export const ServersView: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-ghost btn-icon-compact"
-                  aria-label="编辑主机"
+                  aria-label={t('servers.edit')}
                   onClick={() => openEditServerModal(selectedServer)}
                 >
                   <Pencil size={12} aria-hidden="true" />
-                  <span className="inspector-action-label">编辑</span>
+                  <span className="inspector-action-label">{t('servers.edit')}</span>
                 </button>
               </Tooltip.Trigger>
               <Tooltip.Portal>
                 <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-                  编辑主机
+                  {t('servers.edit')}
                   <Tooltip.Arrow className="radix-tooltip-arrow" />
                 </Tooltip.Content>
               </Tooltip.Portal>
@@ -450,16 +493,16 @@ export const ServersView: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-danger-ghost btn-icon-compact"
-                  aria-label="删除"
+                  aria-label={t('servers.delete')}
                   onClick={() => openDeleteServerModal(selectedServer)}
                 >
                   <Trash2 size={12} aria-hidden="true" />
-                  <span className="inspector-action-label">删除</span>
+                  <span className="inspector-action-label">{t('servers.delete')}</span>
                 </button>
               </Tooltip.Trigger>
               <Tooltip.Portal>
                 <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-                  删除主机
+                  {t('servers.delete')}
                   <Tooltip.Arrow className="radix-tooltip-arrow" />
                 </Tooltip.Content>
               </Tooltip.Portal>
@@ -484,7 +527,7 @@ export const ServersView: React.FC = () => {
           </div>
           <div className="meter-strip-cell">
             <div className="meter-strip-head">
-              <span className="meter-label">内存</span>
+              <span className="meter-label">{t('servers.mem')}</span>
               <span className="meter-val mono tabular">
                 {(selectedServer.mem_used_mb / 1024).toFixed(1)} /{' '}
                 {(selectedServer.mem_total_mb / 1024).toFixed(1)} GB
@@ -499,7 +542,7 @@ export const ServersView: React.FC = () => {
           </div>
           <div className="meter-strip-cell">
             <div className="meter-strip-head">
-              <span className="meter-label">磁盘</span>
+              <span className="meter-label">{t('servers.disk')}</span>
               <span className="meter-val mono tabular">
                 {selectedServer.disk_used_gb} / {selectedServer.disk_total_gb}{' '}
                 GB
@@ -515,14 +558,9 @@ export const ServersView: React.FC = () => {
         </div>
 
         <div
-          className={`server-detail-drawer${
-            detailExpanded ? ' expanded' : ' collapsed'
-          }`}
+          className="server-detail-body"
+          style={{ display: detailExpanded ? 'flex' : 'none' }}
         >
-          <div
-            className="server-detail-body"
-            style={{ display: detailExpanded ? 'flex' : 'none' }}
-          >
             <div className="server-subtabs">
               <div className="tab-strip">
                 <button
@@ -530,20 +568,20 @@ export const ServersView: React.FC = () => {
                   className={`tab-link${serverSubTab === 'services' ? ' active' : ''}`}
                   onClick={() => setServerSubTab('services')}
                 >
-                  运行服务 ({selectedServer.services.length})
+                  {t('servers.runningServices', { count: selectedServer.services.length })}
                 </button>
                 <button
                   type="button"
                   className={`tab-link${serverSubTab === 'shell' ? ' active' : ''}`}
                   onClick={() => setServerSubTab('shell')}
                 >
-                  SSH 终端
+                  {t('servers.sshTerminal')}
                 </button>
               </div>
               <span className="server-subtabs-hint">
                 {serverSubTab === 'shell'
-                  ? '交互式 PTY 会话保活（切 Tab / 收起不断连 · 输出可预填至 AI）'
-                  : '支持按具体服务行安全重载或拉取日志'}
+                  ? t('servers.hintShell')
+                  : t('servers.hintServices')}
               </span>
             </div>
 
@@ -576,12 +614,12 @@ export const ServersView: React.FC = () => {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '28%', paddingLeft: 0 }}>进程名称</th>
-                    <th style={{ width: '16%' }}>监听端口</th>
-                    <th style={{ width: '16%' }}>运行时长</th>
-                    <th style={{ width: '14%' }}>状态</th>
+                    <th style={{ width: '28%', paddingLeft: 0 }}>{t('servers.colProc')}</th>
+                    <th style={{ width: '16%' }}>{t('servers.colPort')}</th>
+                    <th style={{ width: '16%' }}>{t('servers.colUptime')}</th>
+                    <th style={{ width: '14%' }}>{t('servers.colStatus')}</th>
                     <th style={{ width: '26%', paddingRight: 0, textAlign: 'right' }}>
-                      操作
+                      {t('servers.colAction')}
                     </th>
                   </tr>
                 </thead>
@@ -632,7 +670,11 @@ export const ServersView: React.FC = () => {
                                 <span className={isSvcReloading ? 'spin' : ''}>
                                   <RotateCw size={11} aria-hidden="true" />
                                 </span>
-                                <span>{isSvcReloading ? '重载中…' : '重载'}</span>
+                                <span>
+                                  {isSvcReloading
+                                    ? t('servers.reloading')
+                                    : t('servers.reload')}
+                                </span>
                               </button>
                               <button
                                 type="button"
@@ -650,7 +692,7 @@ export const ServersView: React.FC = () => {
                                   void sendAiPrompt(logPrompt);
                                 }}
                               >
-                                查日志
+                                {t('servers.viewLogs')}
                               </button>
                             </div>
                           </td>
@@ -667,35 +709,13 @@ export const ServersView: React.FC = () => {
                           padding: '20px 12px',
                         }}
                       >
-                        当前主机未检测到受管 systemd / Docker 服务，可点击「刷新遥测」或打开 SSH 终端排查。
+                        {t('servers.noServices')}
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
-          </div>
-
-          <div className="drawer-pull-bar">
-            <button
-              type="button"
-              className="drawer-pull-pill"
-              aria-expanded={detailExpanded}
-              title={
-                detailExpanded
-                  ? '收起运行服务与 SSH 终端面板'
-                  : '展开运行服务与 SSH 终端面板'
-              }
-              onClick={() => setDetailExpanded((v) => !v)}
-            >
-              <TripleChevronIcon direction={detailExpanded ? 'up' : 'down'} />
-              <span>
-                {detailExpanded
-                  ? `收起${serverSubTab === 'shell' ? ' SSH 终端' : '服务列表'}`
-                  : `展开运行服务 (${selectedServer.services.length}) · SSH 终端`}
-              </span>
-            </button>
-          </div>
         </div>
       </div>
     </>

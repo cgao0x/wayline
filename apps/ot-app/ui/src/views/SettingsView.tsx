@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import { AVAILABLE_MODELS, bridge, isTauriRuntime } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
+import { detectSystemLocale, useI18n } from '@/i18n';
 import { shortcutLabel } from '@/components/Icons';
 import {
   AppErrorException,
   formatAppError,
   type ApprovalDecision,
+  type LanguagePreference,
   type RiskLevel,
   type ThemePreference,
 } from '@/types/ipc';
@@ -152,10 +154,22 @@ function resolveProviderKeyringId(aiModel: string): ProviderId {
   return 'gemini';
 }
 
-const THEME_OPTIONS: Array<{ id: ThemePreference; label: string }> = [
-  { id: 'light', label: '浅色' },
-  { id: 'dark', label: '深色' },
-  { id: 'system', label: '跟随系统' },
+const THEME_OPTIONS: Array<{
+  id: ThemePreference;
+  labelKey: 'settings.theme.light' | 'settings.theme.dark' | 'settings.theme.system';
+}> = [
+  { id: 'light', labelKey: 'settings.theme.light' },
+  { id: 'dark', labelKey: 'settings.theme.dark' },
+  { id: 'system', labelKey: 'settings.theme.system' },
+];
+
+const LANGUAGE_OPTIONS: Array<{
+  id: LanguagePreference;
+  labelKey: 'settings.lang.system' | 'settings.lang.zh_cn' | 'settings.lang.en_us';
+}> = [
+  { id: 'system', labelKey: 'settings.lang.system' },
+  { id: 'zh_cn', labelKey: 'settings.lang.zh_cn' },
+  { id: 'en_us', labelKey: 'settings.lang.en_us' },
 ];
 
 export const SettingsView: React.FC = () => {
@@ -166,6 +180,7 @@ export const SettingsView: React.FC = () => {
   const auditLogs = useAppStore((s) => s.auditLogs);
 
   const setThemePreference = useAppStore((s) => s.setThemePreference);
+  const { languagePreference, setLanguagePreference, t } = useI18n();
   const openModal = useAppStore((s) => s.openModal);
   const refreshSubscription = useAppStore((s) => s.refreshSubscription);
   const deleteSubscription = useAppStore((s) => s.deleteSubscription);
@@ -314,22 +329,29 @@ export const SettingsView: React.FC = () => {
     pushToast(trimmed ? '已保存远端同步服务器地址' : '已清除远端同步地址（仅本地快照）', 'ok');
   };
 
+  const detectedLocaleLabel =
+    detectSystemLocale() === 'zh_cn'
+      ? t('settings.lang.zh_cn')
+      : t('settings.lang.en_us');
+
   return (
     <div className="settings-wrap">
-      {/* Appearance & Theme */}
+      {/* Appearance & Language */}
       <section className="settings-section">
         <div className="settings-section-head">
-          <span>外观与主题</span>
+          <span>{t('settings.secAppearance')}</span>
         </div>
         <div className="settings-card">
           <div className="setting-row">
             <div>
-              <div className="setting-title">界面外观主题</div>
-              <div className="setting-sub">
-                支持浅色、深色或自动跟随系统深浅外观变化
-              </div>
+              <div className="setting-title">{t('settings.themeTitle')}</div>
+              <div className="setting-sub">{t('settings.themeSub')}</div>
             </div>
-            <div className="seg-control" role="radiogroup" aria-label="外观主题选择">
+            <div
+              className="seg-control"
+              role="radiogroup"
+              aria-label={t('settings.themeTitle')}
+            >
               {THEME_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -339,7 +361,36 @@ export const SettingsView: React.FC = () => {
                   className={`seg-btn${themePreference === opt.id ? ' active' : ''}`}
                   onClick={() => setThemePreference(opt.id)}
                 >
-                  {opt.label}
+                  {t(opt.labelKey)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">{t('settings.langTitle')}</div>
+              <div className="setting-sub">
+                {languagePreference === 'system'
+                  ? t('settings.langSubSystem', { resolved: detectedLocaleLabel })
+                  : t('settings.langSubFixed')}
+              </div>
+            </div>
+            <div
+              className="seg-control"
+              role="radiogroup"
+              aria-label={t('settings.langTitle')}
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={languagePreference === opt.id}
+                  className={`seg-btn${languagePreference === opt.id ? ' active' : ''}`}
+                  onClick={() => setLanguagePreference(opt.id)}
+                >
+                  {t(opt.labelKey)}
                 </button>
               ))}
             </div>
@@ -351,7 +402,7 @@ export const SettingsView: React.FC = () => {
       <section className="settings-section">
         <div className="settings-section-head">
           <div className="settings-section-title-group">
-            <span>多端配置同步</span>
+            <span>{t('settings.secSync')}</span>
             <span className="source-pill">
               {settings?.sync_status?.cipher ?? 'Argon2id + XChaCha20-Poly1305'}
             </span>
@@ -364,26 +415,23 @@ export const SettingsView: React.FC = () => {
         <div className="settings-card">
           <div className="setting-row">
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div className="setting-title">远端同步端点 (Sync Endpoint)</div>
-              <div className="setting-sub">
-                主密钥仅存于本机系统钥匙串，目前仅支持本机加密{' '}
-                <span className="mono">.otsync</span> 快照及向远端端点推送密文信封，暂不支持跨设备零密钥自动解密（请点击右上角「立即同步」触发）。
-              </div>
+              <div className="setting-title">{t('settings.syncEndpointTitle')}</div>
+              <div className="setting-sub">{t('settings.syncEndpointSub')}</div>
             </div>
             <form className="secret-input-row" onSubmit={handleSaveSyncEndpoint}>
               <input
                 type="text"
                 inputMode="url"
                 className="secret-input"
-                placeholder="https://sync.example.com/v1（可选）"
-                aria-label="远端同步端点"
+                placeholder="https://sync.example.com/v1"
+                aria-label={t('settings.syncEndpointTitle')}
                 value={syncEndpointDraft}
                 onChange={(e) => setSyncEndpointDraft(e.target.value)}
                 spellCheck={false}
                 autoComplete="off"
               />
               <button type="submit" className="btn btn-ghost btn-compact">
-                <span>保存</span>
+                <span>{t('settings.save')}</span>
               </button>
             </form>
           </div>
@@ -395,7 +443,7 @@ export const SettingsView: React.FC = () => {
                   {d.device_name}{' '}
                   {d.is_current && (
                     <span className="source-pill dual" style={{ marginLeft: 6 }}>
-                      当前设备
+                      {t('settings.currentDevice')}
                     </span>
                   )}
                 </div>
@@ -404,7 +452,7 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
               <span className="mono tabular" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                {d.is_current ? '当前设备' : formatRelTime(d.last_sync_at)}
+                {d.is_current ? t('settings.currentDevice') : formatRelTime(d.last_sync_at)}
               </span>
             </div>
           ))}
@@ -414,14 +462,14 @@ export const SettingsView: React.FC = () => {
       {/* Subscription Manager */}
       <section className="settings-section">
         <div className="settings-section-head">
-          <span>订阅源管理</span>
+          <span>{t('settings.secSubs')}</span>
           <button
             type="button"
             className="btn btn-ghost btn-compact"
             onClick={() => openModal('importSub')}
           >
             <Plus size={12} aria-hidden="true" />
-            <span>导入订阅</span>
+            <span>{t('settings.importSub')}</span>
           </button>
         </div>
         <div className="settings-card">
@@ -430,7 +478,7 @@ export const SettingsView: React.FC = () => {
               <div key={sub.id} className="setting-row">
                 <div style={{ minWidth: 0, paddingRight: 12 }}>
                   <div className="setting-title">{sub.name}</div>
-                  <div className="setting-sub mono" title="完整订阅链接已脱敏并加密保护">
+                  <div className="setting-sub mono" title={sub.url_masked}>
                     {sub.url_masked}
                   </div>
                 </div>
@@ -450,14 +498,14 @@ export const SettingsView: React.FC = () => {
                       marginRight: 4,
                     }}
                   >
-                    {sub.node_count} 个节点 ({formatRelTime(sub.updated_at)})
+                    {t('settings.nodeCount', { count: sub.node_count })} ({formatRelTime(sub.updated_at)})
                   </span>
                   <button
                     type="button"
                     className="table-action-btn"
                     onClick={() => void refreshSubscription(sub.id)}
                   >
-                    更新
+                    {t('settings.refreshSub')}
                   </button>
                   {confirmDeleteSubId === sub.id ? (
                     <div
@@ -468,7 +516,7 @@ export const SettingsView: React.FC = () => {
                       }}
                     >
                       <span style={{ fontSize: 12, color: 'var(--err)' }}>
-                        确认删除此订阅及其派生节点？
+                        {t('settings.confirmDelSub')}
                       </span>
                       <button
                         type="button"
@@ -482,22 +530,22 @@ export const SettingsView: React.FC = () => {
                           void deleteSubscription(sub.id);
                         }}
                       >
-                        确认
+                        {t('settings.confirm')}
                       </button>
                       <button
                         type="button"
                         className="table-action-btn"
                         onClick={() => setConfirmDeleteSubId(null)}
                       >
-                        取消
+                        {t('settings.cancel')}
                       </button>
                     </div>
                   ) : (
                     <button
                       type="button"
                       className="table-action-btn"
-                      title="移除订阅源"
-                      aria-label={`移除订阅源 ${sub.name}`}
+                      title={t('settings.confirm')}
+                      aria-label={`${sub.name}`}
                       style={{ color: 'var(--err)' }}
                       onClick={() => setConfirmDeleteSubId(sub.id)}
                     >
@@ -509,9 +557,7 @@ export const SettingsView: React.FC = () => {
             ))
           ) : (
             <div className="setting-row">
-              <div className="setting-sub">
-                暂无已导入的订阅源，点击右上角导入订阅
-              </div>
+              <div className="setting-sub">{t('settings.noSubs')}</div>
             </div>
           )}
         </div>
@@ -520,7 +566,7 @@ export const SettingsView: React.FC = () => {
       {/* AI Engine & Safety Boundaries */}
       <section className="settings-section">
         <div className="settings-section-head">
-          <span>AI 运维引擎与安全边界</span>
+          <span>{t('settings.secAi')}</span>
           <button
             type="button"
             className="btn btn-ghost btn-compact"
@@ -530,10 +576,10 @@ export const SettingsView: React.FC = () => {
             <Activity size={12} aria-hidden="true" />
             <span>
               {testingConn
-                ? '探测中…'
+                ? t('settings.testing')
                 : providerKeyId === 'ollama'
-                  ? '探测 Ollama'
-                  : '测试连接'}
+                  ? t('settings.probeOllama')
+                  : t('settings.testConn')}
             </span>
           </button>
         </div>
@@ -549,8 +595,8 @@ export const SettingsView: React.FC = () => {
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">默认推理模型</div>
-              <div className="setting-sub">支持云端 API 或本地部署模型端点</div>
+              <div className="setting-title">{t('settings.defaultModel')}</div>
+              <div className="setting-sub">{t('settings.defaultModelSub')}</div>
             </div>
             <Select.Root
               value={aiModel}
@@ -594,22 +640,22 @@ export const SettingsView: React.FC = () => {
             <div className="setting-row">
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="setting-title">
-                  {providerHint.label} API Key（系统钥匙串只写不回显）
+                  {providerHint.label} API Key
                   {hasModelKey && (
                     <span className="audit-badge ok" style={{ marginLeft: 8 }}>
-                      Keyring 已配置
+                      {t('settings.keyringConfigured')}
                     </span>
                   )}
                 </div>
                 <div className="setting-sub">
-                  密钥存入 OS Keyring (ai_key:{providerKeyId})，绝不落盘明文 SQLite
+                  OS Keyring (ai_key:{providerKeyId})
                 </div>
               </div>
               <form className="secret-input-row" onSubmit={handleSaveApiKey}>
                 <input
                   type="password"
                   className="secret-input"
-                  placeholder={hasModelKey ? '输入新密钥以覆盖…' : 'sk-… / AIza…'}
+                  placeholder={hasModelKey ? '••••••••' : 'sk-… / AIza…'}
                   aria-label={`${providerHint.label} API Key`}
                   value={apiKeyDraft}
                   onChange={(e) => setApiKeyDraft(e.target.value)}
@@ -622,7 +668,7 @@ export const SettingsView: React.FC = () => {
                   disabled={!apiKeyDraft.trim() || savingSecret}
                 >
                   <KeyRound size={12} aria-hidden="true" />
-                  <span>{savingSecret ? '写入中…' : '写入'}</span>
+                  <span>{savingSecret ? t('settings.writing') : t('settings.writeSecret')}</span>
                 </button>
               </form>
             </div>
@@ -631,16 +677,16 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="setting-title">
-                {providerHint.label} 接口地址 (Base URL)
+                {providerHint.label} Base URL
                 {hasSavedBaseUrl && (
                   <span className="audit-badge ok" style={{ marginLeft: 8 }}>
-                    已自定义
+                    {t('settings.customized')}
                   </span>
                 )}
               </div>
               <div className="setting-sub">
                 {providerHint.baseUrlSub}
-                {savedBaseUrlEcho ? ` · 已保存: ${savedBaseUrlEcho}` : ''}
+                {savedBaseUrlEcho ? ` · ${savedBaseUrlEcho}` : ''}
               </div>
             </div>
             <form
@@ -659,7 +705,7 @@ export const SettingsView: React.FC = () => {
                 inputMode="url"
                 className="secret-input"
                 placeholder={providerHint.defaultBaseUrl}
-                aria-label={`${providerHint.label} 接口地址`}
+                aria-label={`${providerHint.label} Base URL`}
                 value={endpointDraft}
                 onChange={(e) => setEndpointDraft(e.target.value)}
                 spellCheck={false}
@@ -670,7 +716,7 @@ export const SettingsView: React.FC = () => {
                 className="btn btn-ghost btn-compact"
                 disabled={!endpointDraft.trim() || savingSecret}
               >
-                <span>保存</span>
+                <span>{t('settings.save')}</span>
               </button>
             </form>
           </div>
@@ -678,16 +724,16 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="setting-title">
-                {providerHint.label} 模型标识 (Model ID)
+                {providerHint.label} Model ID
                 {hasSavedModel && (
                   <span className="audit-badge ok" style={{ marginLeft: 8 }}>
-                    已自定义
+                    {t('settings.customized')}
                   </span>
                 )}
               </div>
               <div className="setting-sub">
                 {providerHint.modelSub}
-                {savedModelEcho ? ` · 已保存: ${savedModelEcho}` : ''}
+                {savedModelEcho ? ` · ${savedModelEcho}` : ''}
               </div>
             </div>
             <form
@@ -705,7 +751,7 @@ export const SettingsView: React.FC = () => {
                 type="text"
                 className="secret-input"
                 placeholder={providerHint.defaultModel}
-                aria-label={`${providerHint.label} 模型标识`}
+                aria-label={`${providerHint.label} Model ID`}
                 value={customModelDraft}
                 onChange={(e) => setCustomModelDraft(e.target.value)}
                 spellCheck={false}
@@ -716,17 +762,15 @@ export const SettingsView: React.FC = () => {
                 className="btn btn-ghost btn-compact"
                 disabled={!customModelDraft.trim() || savingSecret}
               >
-                <span>保存</span>
+                <span>{t('settings.save')}</span>
               </button>
             </form>
           </div>
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">命令执行前强制人工审批</div>
-              <div className="setting-sub">
-                变更类 SSH 命令必须通过 SHA-256 哈希核验与人工批准
-              </div>
+              <div className="setting-title">{t('settings.requireApproval')}</div>
+              <div className="setting-sub">{t('settings.requireApprovalSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -734,7 +778,7 @@ export const SettingsView: React.FC = () => {
               onCheckedChange={(checked) =>
                 void updateSettings({ require_approval: checked })
               }
-              aria-label="命令执行前强制人工审批"
+              aria-label={t('settings.requireApproval')}
             >
               <Switch.Thumb className="radix-switch-thumb" />
             </Switch.Root>
@@ -742,10 +786,8 @@ export const SettingsView: React.FC = () => {
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">只读状态采集自动放行</div>
-              <div className="setting-sub">
-                允许 AI 自动执行 AST 证明只读的 uptime、df、ss 等采集命令
-              </div>
+              <div className="setting-title">{t('settings.readonlyAuto')}</div>
+              <div className="setting-sub">{t('settings.readonlyAutoSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -753,7 +795,7 @@ export const SettingsView: React.FC = () => {
               onCheckedChange={(checked) =>
                 void updateSettings({ readonly_auto: checked })
               }
-              aria-label="只读状态采集自动放行"
+              aria-label={t('settings.readonlyAuto')}
             >
               <Switch.Thumb className="radix-switch-thumb" />
             </Switch.Root>
@@ -764,15 +806,13 @@ export const SettingsView: React.FC = () => {
       {/* Network Kernel & Crash-Safe Watchdog */}
       <section className="settings-section">
         <div className="settings-section-head">
-          <span>网络内核与系统接管</span>
+          <span>{t('settings.secNet')}</span>
         </div>
         <div className="settings-card">
           <div className="setting-row">
             <div>
-              <div className="setting-title">TUN 虚拟网卡接管模式</div>
-              <div className="setting-sub">
-                接管终端 CLI、容器及全部非系统代理感知进程
-              </div>
+              <div className="setting-title">{t('settings.tunTitle')}</div>
+              <div className="setting-sub">{t('settings.tunSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -780,17 +820,15 @@ export const SettingsView: React.FC = () => {
               onCheckedChange={(checked) =>
                 void updateSettings({ tun_mode: checked })
               }
-              aria-label="TUN 虚拟网卡接管模式"
+              aria-label={t('settings.tunTitle')}
             >
               <Switch.Thumb className="radix-switch-thumb" />
             </Switch.Root>
           </div>
           <div className="setting-row">
             <div>
-              <div className="setting-title">主路径阻断自动切换兜底隧道</div>
-              <div className="setting-sub">
-                直连节点握手失败时毫秒级切往 Cloudflare Tunnel
-              </div>
+              <div className="setting-title">{t('settings.failoverTitle')}</div>
+              <div className="setting-sub">{t('settings.failoverSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -798,7 +836,7 @@ export const SettingsView: React.FC = () => {
               onCheckedChange={(checked) =>
                 void updateSettings({ auto_failover: checked })
               }
-              aria-label="主路径阻断自动切换兜底隧道"
+              aria-label={t('settings.failoverTitle')}
             >
               <Switch.Thumb className="radix-switch-thumb" />
             </Switch.Root>
@@ -806,12 +844,13 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div>
               <div className="setting-title">
-                守护进程退出策略（
-                {settings?.keepalive_on_exit ? 'Mode B 常驻' : 'Mode A 安全回滚'}）
+                {t('settings.keepaliveTitle', {
+                  mode: settings?.keepalive_on_exit
+                    ? t('settings.exitModeB')
+                    : t('settings.exitModeA'),
+                })}
               </div>
-              <div className="setting-sub">
-                Mode A 退出/崩溃自动还原系统网络；Mode B 最小化到托盘后保持后台接管
-              </div>
+              <div className="setting-sub">{t('settings.keepaliveSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -819,15 +858,15 @@ export const SettingsView: React.FC = () => {
               onCheckedChange={(checked) =>
                 void updateSettings({ keepalive_on_exit: checked })
               }
-              aria-label="最小化到托盘后保持守护"
+              aria-label={t('settings.keepaliveTitle', { mode: '' })}
             >
               <Switch.Thumb className="radix-switch-thumb" />
             </Switch.Root>
           </div>
           <div className="setting-row">
             <div>
-              <div className="setting-title">开机随系统自动连接</div>
-              <div className="setting-sub">登录桌面后静默建立保护通道</div>
+              <div className="setting-title">{t('settings.autoLaunchTitle')}</div>
+              <div className="setting-sub">{t('settings.autoLaunchSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -835,7 +874,7 @@ export const SettingsView: React.FC = () => {
               onCheckedChange={(checked) =>
                 void updateSettings({ auto_launch: checked })
               }
-              aria-label="开机随系统自动连接"
+              aria-label={t('settings.autoLaunchTitle')}
             >
               <Switch.Thumb className="radix-switch-thumb" />
             </Switch.Root>
@@ -846,14 +885,14 @@ export const SettingsView: React.FC = () => {
       {/* Security Audit Logs Table */}
       <section className="settings-section">
         <div className="settings-section-head">
-          <span>AI 运维安全审计日志（不可篡改只读视图）</span>
+          <span>{t('settings.secAudit')}</span>
           <button
             type="button"
             className="btn btn-ghost btn-compact"
             onClick={() => void loadAuditLogs(50, 0)}
           >
             <RefreshCw size={12} aria-hidden="true" />
-            <span>刷新日志</span>
+            <span>{t('settings.refreshLogs')}</span>
           </button>
         </div>
         <div className="settings-card">
@@ -862,12 +901,12 @@ export const SettingsView: React.FC = () => {
               <thead>
                 <tr>
                   <th style={{ width: 26 }} />
-                  <th>时间</th>
-                  <th>主机</th>
-                  <th>分级</th>
-                  <th>审批决策</th>
-                  <th>命令 &amp; SHA-256</th>
-                  <th>退出码</th>
+                  <th>{t('settings.colTime')}</th>
+                  <th>{t('settings.colHost')}</th>
+                  <th>{t('settings.colRisk')}</th>
+                  <th>{t('settings.colDecision')}</th>
+                  <th>{t('settings.colCmd')}</th>
+                  <th>{t('settings.colExitCode')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -932,27 +971,27 @@ export const SettingsView: React.FC = () => {
                             <td colSpan={7}>
                               <div className="audit-detail-box">
                                 <div className="audit-detail-meta">
-                                  <span>模型: {log.model_used}</span>
+                                  <span>{t('settings.auditModel')}{log.model_used}</span>
                                   <span className="tabular">
-                                    耗时:{' '}
+                                    {t('settings.auditDur')}
                                     {log.duration_ms !== null
                                       ? `${log.duration_ms} ms`
                                       : '--'}
                                   </span>
                                   <span className="mono">
-                                    完整 SHA-256: {log.command_sha256}
+                                    SHA-256: {log.command_sha256}
                                   </span>
                                 </div>
                                 <div className="audit-detail-block">
-                                  <div className="audit-detail-label">执行命令</div>
+                                  <div className="audit-detail-label">{t('settings.auditCmd')}</div>
                                   <pre className="audit-detail-pre">
                                     {log.command_text}
                                   </pre>
                                 </div>
                                 <div className="audit-detail-block">
-                                  <div className="audit-detail-label">输出摘要</div>
+                                  <div className="audit-detail-label">{t('settings.auditSummary')}</div>
                                   <pre className="audit-detail-pre">
-                                    {log.output_summary || '（无输出摘要）'}
+                                    {log.output_summary || t('settings.auditNoSummary')}
                                   </pre>
                                 </div>
                               </div>
@@ -964,18 +1003,18 @@ export const SettingsView: React.FC = () => {
                   })
                 ) : (
                   <tr>
-                    <td
-                      colSpan={7}
-                      style={{
-                        textAlign: 'center',
-                        color: 'var(--ink-muted)',
-                        padding: 18,
-                      }}
-                    >
-                      暂无审计记录
-                    </td>
-                  </tr>
-                )}
+                      <td
+                        colSpan={7}
+                        style={{
+                          textAlign: 'center',
+                          color: 'var(--ink-muted)',
+                          padding: 18,
+                        }}
+                      >
+                        {t('settings.noAudits')}
+                      </td>
+                    </tr>
+                  )}
               </tbody>
             </table>
           </div>
@@ -985,7 +1024,11 @@ export const SettingsView: React.FC = () => {
       {/* Shortcuts & Browser Preview Demo Reset */}
       <section className="settings-section">
         <div className="settings-section-head">
-          <span>{isTauri ? '快捷键指南' : '快捷键与演示重置'}</span>
+          <span>
+            {isTauri
+              ? t('settings.secShortcutsTauri')
+              : t('settings.secShortcutsDemo')}
+          </span>
           {!isTauri && (
             <button
               type="button"
@@ -993,26 +1036,26 @@ export const SettingsView: React.FC = () => {
               onClick={() => void resetDemo()}
             >
               <RotateCcw size={12} aria-hidden="true" />
-              <span>重置演示数据</span>
+              <span>{t('settings.resetDemo')}</span>
             </button>
           )}
         </div>
         <div className="settings-card">
           <div className="shortcut-grid">
             <div className="shortcut-item">
-              <span>快捷命令面板</span>
+              <span>{t('settings.scPalette')}</span>
               <span className="kbd-hint">{shortcutLabel('K', os)}</span>
             </div>
             <div className="shortcut-item">
-              <span>收起 / 展开 AI 侧栏</span>
+              <span>{t('settings.scAi')}</span>
               <span className="kbd-hint">{shortcutLabel('I', os)}</span>
             </div>
             <div className="shortcut-item">
-              <span>展开 / 还原工作台视口</span>
+              <span>{t('settings.scViewport')}</span>
               <span className="kbd-hint">F</span>
             </div>
             <div className="shortcut-item">
-              <span>SSH 终端清屏 / 中断</span>
+              <span>{t('settings.scTerminal')}</span>
               <span className="kbd-hint">Ctrl+L / Ctrl+C</span>
             </div>
           </div>

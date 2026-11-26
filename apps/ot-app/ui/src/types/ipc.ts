@@ -6,6 +6,8 @@
 export type OsPlatform = 'macos' | 'windows' | 'linux';
 export type ThemeMode = 'light' | 'dark';
 export type ThemePreference = 'light' | 'dark' | 'system';
+export type LanguagePreference = 'system' | 'zh_cn' | 'en_us';
+export type ResolvedLocale = 'zh_cn' | 'en_us';
 export type ActiveView = 'routes' | 'servers' | 'traffic' | 'settings';
 
 // -----------------------------------------------------------------------------
@@ -436,6 +438,7 @@ export interface SyncStatusDto {
 
 export interface AppSettingsDto {
   theme: ThemePreference;
+  language?: LanguagePreference;
   routing_mode: RoutingMode;
   active_route_id: string | null;
   ai_model: string;
@@ -456,6 +459,7 @@ export type SettingsPatch = Partial<
   Pick<
     AppSettingsDto,
     | 'theme'
+    | 'language'
     | 'routing_mode'
     | 'active_route_id'
     | 'ai_model'

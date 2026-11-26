@@ -4,12 +4,14 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as Select from '@radix-ui/react-select';
 import { Check, ChevronDown, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/i18n';
 import type { HostKeyChallenge } from '@/types/ipc';
 import { AppErrorException, formatAppError } from '@/types/ipc';
 
 const PROTOCOLS = ['VLESS Reality', 'Hysteria2', 'Trojan TLS', 'AnyTLS'] as const;
 
 export const Modals: React.FC = () => {
+  const { t, locale } = useI18n();
   const activeModal = useAppStore((s) => s.activeModal);
   const editingServer = useAppStore((s) => s.editingServer);
   const deletingServer = useAppStore((s) => s.deletingServer);
@@ -230,10 +232,10 @@ export const Modals: React.FC = () => {
           <Dialog.Content className="radix-dialog-content" aria-describedby={undefined}>
             <div className="modal-head">
               <Dialog.Title className="modal-title">
-                导入订阅链接或节点 URI
+                {t('modal.importTitle')}
               </Dialog.Title>
               <Dialog.Close asChild>
-                <button className="icon-close-btn" type="button" aria-label="关闭">
+                <button className="icon-close-btn" type="button" aria-label={t('modal.close')}>
                   <X size={15} aria-hidden="true" />
                 </button>
               </Dialog.Close>
@@ -301,11 +303,15 @@ export const Modals: React.FC = () => {
               <div className="modal-foot">
                 <Dialog.Close asChild>
                   <button className="btn btn-ghost" type="button">
-                    取消
+                    {t('modal.cancel')}
                   </button>
                 </Dialog.Close>
                 <button className="btn btn-primary" type="submit" disabled={subSubmitting}>
-                  {subSubmitting ? '解析中…' : '解析并导入'}
+                  {subSubmitting
+                    ? locale === 'en_us'
+                      ? 'Parsing…'
+                      : '解析中…'
+                    : t('modal.importBtn')}
                 </button>
               </div>
             </form>
@@ -326,11 +332,11 @@ export const Modals: React.FC = () => {
             <div className="modal-head">
               <Dialog.Title className="modal-title">
                 {step === 'form'
-                  ? '接入云端主机 (SSH TOFU 预检)'
-                  : '确认 SSH 主机公钥指纹 (TOFU)'}
+                  ? t('modal.addServerTitle')
+                  : t('modal.verifyTofuTitle')}
               </Dialog.Title>
               <Dialog.Close asChild>
-                <button className="icon-close-btn" type="button" aria-label="关闭">
+                <button className="icon-close-btn" type="button" aria-label={t('modal.close')}>
                   <X size={15} aria-hidden="true" />
                 </button>
               </Dialog.Close>
@@ -619,10 +625,10 @@ export const Modals: React.FC = () => {
           <Dialog.Content className="radix-dialog-content" aria-describedby={undefined}>
             <div className="modal-head">
               <Dialog.Title className="modal-title">
-                编辑云端主机配置
+                {t('modal.editServerTitle')}
               </Dialog.Title>
               <Dialog.Close asChild>
-                <button className="icon-close-btn" type="button" aria-label="关闭">
+                <button className="icon-close-btn" type="button" aria-label={t('modal.close')}>
                   <X size={15} aria-hidden="true" />
                 </button>
               </Dialog.Close>
@@ -748,24 +754,33 @@ export const Modals: React.FC = () => {
           <Dialog.Content className="radix-dialog-content" aria-describedby={undefined}>
             <div className="modal-head">
               <Dialog.Title className="modal-title">
-                确认移除云端主机
+                {t('modal.deleteServerTitle')}
               </Dialog.Title>
               <Dialog.Close asChild>
-                <button className="icon-close-btn" type="button" aria-label="关闭">
+                <button className="icon-close-btn" type="button" aria-label={t('modal.close')}>
                   <X size={15} aria-hidden="true" />
                 </button>
               </Dialog.Close>
             </div>
             <div className="modal-body">
               <div className="tofu-warn-banner">
-                确定要移除主机 <strong>{deletingServer?.name}</strong> ({deletingServer?.host}:{deletingServer?.port}) 吗？
-                该操作将同步清理系统钥匙串中保存的 SSH 凭据及关联的自建路由记录。
+                {locale === 'en_us' ? (
+                  <>
+                    Remove host <strong>{deletingServer?.name}</strong> ({deletingServer?.host}:{deletingServer?.port})?
+                    This will also clean up saved SSH credentials from OS keyring and linked custom routes.
+                  </>
+                ) : (
+                  <>
+                    确定要移除主机 <strong>{deletingServer?.name}</strong> ({deletingServer?.host}:{deletingServer?.port}) 吗？
+                    该操作将同步清理系统钥匙串中保存的 SSH 凭据及关联的自建路由记录。
+                  </>
+                )}
               </div>
             </div>
             <div className="modal-foot">
               <Dialog.Close asChild>
                 <button className="btn btn-ghost" type="button" disabled={deletingHost}>
-                  取消
+                  {t('modal.cancel')}
                 </button>
               </Dialog.Close>
               <button
@@ -774,7 +789,13 @@ export const Modals: React.FC = () => {
                 disabled={deletingHost}
                 onClick={() => void handleDeleteConfirm()}
               >
-                {deletingHost ? '移除中…' : '确认删除主机'}
+                {deletingHost
+                  ? locale === 'en_us'
+                    ? 'Removing…'
+                    : '移除中…'
+                  : locale === 'en_us'
+                    ? 'Delete Server'
+                    : '确认删除主机'}
               </button>
             </div>
           </Dialog.Content>

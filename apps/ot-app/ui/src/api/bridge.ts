@@ -872,6 +872,7 @@ function createInitialSimState(): SimState {
     ptys: {},
     settings: {
       theme: 'light',
+      language: 'system',
       routing_mode: 'smart_split',
       active_route_id: 'r-tokyo-res',
       ai_model: 'Gemini 2.5 Pro',

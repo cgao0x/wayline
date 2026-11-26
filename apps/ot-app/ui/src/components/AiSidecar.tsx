@@ -26,6 +26,7 @@ import {
 import { AVAILABLE_MODELS, PROMPT_PRESETS } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
 import { shortcutLabel } from '@/components/Icons';
+import { useI18n } from '@/i18n';
 import type { AiExecutionPlanDto, HostScope } from '@/types/ipc';
 
 function decodeBasicEntities(text: string): string {
@@ -228,6 +229,7 @@ function formatCountdown(sec: number): string {
 }
 
 export const AiSidecar: React.FC = () => {
+  const { t, locale } = useI18n();
   const os = useAppStore((s) => s.os);
   const servers = useAppStore((s) => s.servers);
   const aiSessions = useAppStore((s) => s.aiSessions);
@@ -335,6 +337,24 @@ export const AiSidecar: React.FC = () => {
 
   const renderGreetingContent = (msgId: string, content: string): string => {
     if (msgId !== 'm0' && !content.includes('已挂载云主机舰队')) return content;
+    if (locale === 'en_us') {
+      if (servers.length === 0) {
+        return 'No cloud servers connected yet. Add a host under <strong>Servers</strong> or import routes first, then run diagnostics or ops tasks here.';
+      }
+      if (aiScope.type === 'all') {
+        return `Cloud fleet attached. Active scope: <strong>All ${servers.length} hosts</strong>. Coordinate checks across Routes, Servers, and Sync &amp; Settings — <code>Mutation</code> commands require SHA-256 approval by default.`;
+      }
+      const curHost = servers.find((s) => s.id === aiScope.server_id) ?? servers[0];
+      if (!curHost) return content;
+      const svcTags = curHost.services
+        .slice(0, 2)
+        .map((sv) => `<code>${sv.name}</code>`)
+        .join(' &amp; ');
+      const svcStatus = curHost.status === 'warn' ? 'elevated load' : 'healthy';
+      return `Cloud fleet attached. Active scope: <strong>${curHost.name}</strong>${
+        svcTags ? ` (${svcTags} ${svcStatus})` : ''
+      }. Issue diagnostics or ops commands directly; <code>Mutation</code> commands require SHA-256 approval by default.`;
+    }
     if (servers.length === 0) {
       return '当前尚未接入云端主机，你可以先在「云端主机」接入节点，或在「网络与线路」导入订阅，再下达运维或诊断指令。';
     }
@@ -363,15 +383,15 @@ export const AiSidecar: React.FC = () => {
   };
 
   return (
-    <aside className="ai-sidecar" aria-label="AI 运维助手侧栏">
+    <aside className="ai-sidecar" aria-label={t('ai.title')}>
       <div className="sidecar-head">
         <div className="sidecar-head-left">
           <Sparkles size={14} className="sidecar-brand-icon" aria-hidden="true" />
-          <span className="sidecar-title">AI 助手</span>
+          <span className="sidecar-title">{t('ai.title')}</span>
           <Select.Root value={scopeValue} onValueChange={handleScopeChange}>
             <Select.Trigger
               className="radix-select-trigger host-trigger"
-              aria-label="选择 AI 目标主机"
+              aria-label={t('ai.title')}
             >
               <Select.Value />
               <Select.Icon>
@@ -390,7 +410,7 @@ export const AiSidecar: React.FC = () => {
                     </Select.Item>
                   ))}
                   <Select.Item value="all" className="radix-select-item">
-                    <Select.ItemText>@全部 ({servers.length}台)</Select.ItemText>
+                    <Select.ItemText>@{t('ai.allHosts', { count: servers.length })}</Select.ItemText>
                     <Select.ItemIndicator className="radix-select-item-indicator">
                       <Check size={12} />
                     </Select.ItemIndicator>
@@ -410,13 +430,17 @@ export const AiSidecar: React.FC = () => {
                 onClick={handleToggleApproval}
               >
                 {requireApproval ? <Lock size={11} /> : <Bolt size={11} />}
-                <span>{requireApproval ? '审批模式' : '自动执行'}</span>
+                <span>{requireApproval ? t('ai.approvalMode') : t('ai.autoMode')}</span>
               </button>
             </Tooltip.Trigger>
             <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-              {requireApproval
-                ? '当前为变更人工审批，点击切换为自动执行'
-                : '当前为自动执行模式，点击切换为人工审批'}
+              {locale === 'en_us'
+                ? requireApproval
+                  ? 'Mutation commands require manual approval. Click to switch to Auto-Run'
+                  : 'Auto-Run mode active. Click to require manual approval'
+                : requireApproval
+                  ? '当前为变更人工审批，点击切换为自动执行'
+                  : '当前为自动执行模式，点击切换为人工审批'}
               <Tooltip.Arrow className="radix-tooltip-arrow" />
             </Tooltip.Content>
           </Tooltip.Root>
@@ -426,14 +450,14 @@ export const AiSidecar: React.FC = () => {
               <button
                 type="button"
                 className="icon-close-btn"
-                aria-label="新建会话"
+                aria-label={t('ai.newChatTip')}
                 onClick={() => void createNewAiSession()}
               >
                 <Plus size={14} />
               </button>
             </Tooltip.Trigger>
             <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-              开启新对话上下文
+              {t('ai.newChatTip')}
               <Tooltip.Arrow className="radix-tooltip-arrow" />
             </Tooltip.Content>
           </Tooltip.Root>
@@ -443,14 +467,14 @@ export const AiSidecar: React.FC = () => {
               <button
                 type="button"
                 className="icon-close-btn"
-                aria-label="收起 AI 侧栏"
+                aria-label={t('shell.aiTooltip')}
                 onClick={() => setAiOpen(false)}
               >
                 <X size={14} />
               </button>
             </Tooltip.Trigger>
             <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-              收起侧栏 ({shortcutLabel('I', os)})
+              {t('shell.aiTooltip')} ({shortcutLabel('I', os)})
               <Tooltip.Arrow className="radix-tooltip-arrow" />
             </Tooltip.Content>
           </Tooltip.Root>
@@ -553,7 +577,7 @@ export const AiSidecar: React.FC = () => {
                       }
                     >
                       <RotateCcw size={12} aria-hidden="true" />
-                      <span>重试</span>
+                      <span>{t('ai.retry')}</span>
                     </button>
                   )}
                 </div>
@@ -718,7 +742,7 @@ export const AiSidecar: React.FC = () => {
                           className="btn btn-ghost"
                           onClick={() => void cancelAiPlan(plan.plan_id)}
                         >
-                          取消
+                          {t('ai.cancel')}
                         </button>
                         {isExpired ? (
                           <button
@@ -732,7 +756,7 @@ export const AiSidecar: React.FC = () => {
                             }
                           >
                             <RotateCcw size={12} />
-                            <span>重新生成</span>
+                            <span>{t('ai.regenerate')}</span>
                           </button>
                         ) : (
                           <button
@@ -742,7 +766,7 @@ export const AiSidecar: React.FC = () => {
                               void approveAiPlan(plan.plan_id, plan.command_sha256)
                             }
                           >
-                            批准执行
+                            {t('ai.approve')}
                           </button>
                         )}
                       </div>
@@ -756,7 +780,7 @@ export const AiSidecar: React.FC = () => {
                           onClick={() => void abortRunningAiPlan(plan.plan_id)}
                         >
                           <Square size={12} />
-                          <span>中止</span>
+                          <span>{t('ai.abort')}</span>
                         </button>
                       </div>
                     )}
@@ -770,7 +794,7 @@ export const AiSidecar: React.FC = () => {
         {messages.length <= 1 && (
           <div className="ai-welcome-card">
             <div className="ai-welcome-title">
-              快速上下文与运维场景
+              {t('ai.welcomeTitle')}
             </div>
             <div className="ai-context-pills">
               {servers.map((s) => {
@@ -885,7 +909,7 @@ export const AiSidecar: React.FC = () => {
           <textarea
             className="composer-input"
             rows={1}
-            placeholder="输入服务器任务、诊断需求或 SSH 运维指令…"
+            placeholder={t('ai.inputPlaceholder')}
             value={aiDraftPrompt}
             onChange={(e) => setAiDraftPrompt(e.target.value)}
             onKeyDown={(e) => {

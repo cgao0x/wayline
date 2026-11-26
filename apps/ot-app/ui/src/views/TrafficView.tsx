@@ -3,6 +3,7 @@ import * as Select from '@radix-ui/react-select';
 import * as Switch from '@radix-ui/react-switch';
 import { Check, ChevronDown, Pause, Play, Plus, Search, Trash2, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n, type I18nKey } from '@/i18n';
 import type { DiagStepEvent, TrafficPolicy } from '@/types/ipc';
 import '@/styles/views.css';
 
@@ -13,14 +14,14 @@ function formatRate(bps: number): string {
   return `${(bps / 1_000_000).toFixed(2)} MB/s`;
 }
 
-function policyLabel(pol: TrafficPolicy): string {
+function policyLabelKey(pol: TrafficPolicy): I18nKey {
   switch (pol) {
     case 'proxy':
-      return '代理';
+      return 'traffic.pol.proxy';
     case 'direct':
-      return '直连';
+      return 'traffic.pol.direct';
     case 'reject':
-      return '拦截';
+      return 'traffic.pol.reject';
   }
 }
 
@@ -102,12 +103,12 @@ function renderSparklineSvg(
 
 const DIAG_ITEMS: Array<{
   step: Exclude<DiagStepEvent['step'], 'completed'>;
-  label: string;
+  labelKey: I18nKey;
 }> = [
-  { step: 'doh_check', label: 'DNS 解析校验' },
-  { step: 'tls13_alpn', label: 'TLS 1.3 握手' },
-  { step: 'exit_ip_purity', label: '出口 IP 纯净度' },
-  { step: 'web_rtc_leak', label: 'WebRTC 防泄漏' },
+  { step: 'doh_check', labelKey: 'traffic.diag.doh' },
+  { step: 'tls13_alpn', labelKey: 'traffic.diag.tls' },
+  { step: 'exit_ip_purity', labelKey: 'traffic.diag.purity' },
+  { step: 'web_rtc_leak', labelKey: 'traffic.diag.webrtc' },
 ];
 
 export const TrafficView: React.FC = () => {
@@ -133,6 +134,7 @@ export const TrafficView: React.FC = () => {
   const toggleRule = useAppStore((s) => s.toggleRule);
   const addTrafficRule = useAppStore((s) => s.addTrafficRule);
   const deleteRule = useAppStore((s) => s.deleteRule);
+  const { t } = useI18n();
 
   const [addRuleOpen, setAddRuleOpen] = useState(false);
   const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
@@ -171,10 +173,10 @@ export const TrafficView: React.FC = () => {
   }, [connections, connQuery, connPolicyFilter]);
 
   const policyPills: Array<{ id: 'all' | TrafficPolicy; label: string }> = [
-    { id: 'all', label: '全部' },
-    { id: 'proxy', label: '代理' },
-    { id: 'direct', label: '直连' },
-    { id: 'reject', label: '拦截' },
+    { id: 'all', label: t('traffic.pol.all') },
+    { id: 'proxy', label: t('traffic.pol.proxy') },
+    { id: 'direct', label: t('traffic.pol.direct') },
+    { id: 'reject', label: t('traffic.pol.reject') },
   ];
 
   const handleAddRuleSubmit = async (e: React.FormEvent) => {
@@ -204,23 +206,23 @@ export const TrafficView: React.FC = () => {
     <>
       <div className="telemetry-grid">
         <div className="metric-cell">
-          <div className="metric-label">下行速率</div>
+          <div className="metric-label">{t('traffic.downRate')}</div>
           <div className="metric-value mono tabular">
             {downMbps.toFixed(1)} Mbps
           </div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">上行速率</div>
+          <div className="metric-label">{t('traffic.upRate')}</div>
           <div className="metric-value mono tabular">
             {upMbps.toFixed(1)} Mbps
           </div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">活跃连接</div>
+          <div className="metric-label">{t('traffic.activeConns')}</div>
           <div className="metric-value mono tabular">{activeConnCount}</div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">今日拦截</div>
+          <div className="metric-label">{t('traffic.blockedToday')}</div>
           <div className="metric-value mono tabular">
             {trafficFrame?.blocked_today_count ?? 0}
           </div>
@@ -229,10 +231,11 @@ export const TrafficView: React.FC = () => {
 
       <div className="telemetry-toolbar">
         <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          接管引擎：{tunEnabled ? 'TUN 虚拟网卡' : '系统代理'}
+          {t('traffic.enginePrefix')}
+          {tunEnabled ? t('traffic.engineTun') : t('traffic.engineSys')}
         </span>
         <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          {connected ? '实时分流引擎运行中' : '已切换为本地直连待机'}
+          {connected ? t('traffic.engineRunning') : t('traffic.engineStandby')}
         </span>
       </div>
 
@@ -240,7 +243,7 @@ export const TrafficView: React.FC = () => {
         <div className="sparkline-head">
           <div className="sparkline-legend">
             <strong style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-              实时吞吐趋势
+              {t('traffic.throughput')}
             </strong>
             <span className="mono tabular">
               ↓ {downMbps.toFixed(1)} Mbps · ↑ {upMbps.toFixed(1)} Mbps
@@ -256,7 +259,7 @@ export const TrafficView: React.FC = () => {
             ) : (
               <Pause size={12} aria-hidden="true" />
             )}
-            <span>{trafficPaused ? '继续' : '暂停'}</span>
+            <span>{trafficPaused ? t('traffic.resume') : t('traffic.pause')}</span>
           </button>
         </div>
         <div>
@@ -289,11 +292,11 @@ export const TrafficView: React.FC = () => {
             const valueText = matched
               ? matched.summary
               : isRunning
-                ? '探测中…'
-                : '等待探测';
+                ? t('traffic.diag.probing')
+                : t('traffic.diag.waiting');
             return (
               <div key={item.step}>
-                <div className="diag-item-label">{item.label}</div>
+                <div className="diag-item-label">{t(item.labelKey)}</div>
                 <div className="diag-item-val">
                   <span className={`status-dot ${dotCls}`} />
                   <span className="tabular">{valueText}</span>
@@ -311,14 +314,17 @@ export const TrafficView: React.FC = () => {
             className={`tab-link${trafficTab === 'connections' ? ' active' : ''}`}
             onClick={() => setTrafficTab('connections')}
           >
-            实时连接 ({connections.length} 条 · {activeConnCount} 活跃)
+            {t('traffic.tabConns', {
+              total: connections.length,
+              active: activeConnCount,
+            })}
           </button>
           <button
             type="button"
             className={`tab-link${trafficTab === 'rules' ? ' active' : ''}`}
             onClick={() => setTrafficTab('rules')}
           >
-            分流规则 ({rules.length})
+            {t('traffic.tabRules', { count: rules.length })}
           </button>
         </div>
         {trafficTab === 'rules' ? (
@@ -332,11 +338,13 @@ export const TrafficView: React.FC = () => {
             ) : (
               <Plus size={12} aria-hidden="true" />
             )}
-            <span>{addRuleOpen ? '收起表单' : '添加规则'}</span>
+            <span>
+              {addRuleOpen ? t('traffic.collapseForm') : t('traffic.addRule')}
+            </span>
           </button>
         ) : (
           <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-            支持实时覆写单应用出口策略
+            {t('traffic.overrideHint')}
           </span>
         )}
       </div>
@@ -351,14 +359,14 @@ export const TrafficView: React.FC = () => {
                 className="traffic-search-input"
                 value={connQuery}
                 onChange={(e) => setConnQuery(e.target.value)}
-                placeholder="筛选域名、进程或出口…"
-                aria-label="筛选域名、进程或出口"
+                placeholder={t('traffic.searchConn')}
+                aria-label={t('traffic.searchConn')}
                 spellCheck={false}
                 autoComplete="off"
               />
             </div>
             <div className="traffic-filter-pills">
-              <div className="seg-control" role="tablist" aria-label="策略筛选">
+              <div className="seg-control" role="tablist" aria-label={t('traffic.colPolicy')}>
                 {policyPills.map((p) => (
                   <button
                     key={p.id}
@@ -378,11 +386,11 @@ export const TrafficView: React.FC = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: '32%' }}>目标域名与进程</th>
-                <th style={{ width: '20%' }}>当前出口</th>
-                <th style={{ width: '12%' }}>协议</th>
-                <th style={{ width: '14%' }}>实时速率</th>
-                <th style={{ width: '22%' }}>分流策略</th>
+                <th style={{ width: '32%' }}>{t('traffic.colTarget')}</th>
+                <th style={{ width: '20%' }}>{t('traffic.colExit')}</th>
+                <th style={{ width: '12%' }}>{t('traffic.colProto')}</th>
+                <th style={{ width: '14%' }}>{t('traffic.colRate')}</th>
+                <th style={{ width: '22%' }}>{t('traffic.colPolicy')}</th>
               </tr>
             </thead>
             <tbody>
@@ -437,7 +445,7 @@ export const TrafficView: React.FC = () => {
                           }}
                         >
                           <span className={`policy-badge ${badgeCls}`}>
-                            {policyLabel(c.policy)}
+                            {t(policyLabelKey(c.policy))}
                           </span>
                           <Select.Root
                             value={c.policy}
@@ -473,7 +481,7 @@ export const TrafficView: React.FC = () => {
                                         className="radix-select-item"
                                       >
                                         <Select.ItemText>
-                                          {policyLabel(pol)}
+                                          {t(policyLabelKey(pol))}
                                         </Select.ItemText>
                                         <Select.ItemIndicator className="radix-select-item-indicator">
                                           <Check size={12} aria-hidden="true" />
@@ -500,7 +508,7 @@ export const TrafficView: React.FC = () => {
                       padding: '26px 12px',
                     }}
                   >
-                    没有匹配当前筛选条件的活跃连接
+                    {t('traffic.noConns')}
                   </td>
                 </tr>
               )}
@@ -514,42 +522,42 @@ export const TrafficView: React.FC = () => {
               <div className="add-rule-grid">
                 <div>
                   <label className="field-label" htmlFor="newRuleName">
-                    规则名称
+                    {t('traffic.ruleName')}
                   </label>
                   <input
                     id="newRuleName"
                     className="field-input"
                     value={ruleName}
                     onChange={(e) => setRuleName(e.target.value)}
-                    placeholder="例如：Anthropic API 代理"
+                    placeholder="Anthropic API"
                     autoComplete="off"
                     required
                   />
                 </div>
                 <div>
                   <label className="field-label" htmlFor="newRuleMatch">
-                    匹配表达式 (Mihomo Rule)
+                    {t('traffic.ruleMatch')}
                   </label>
                   <input
                     id="newRuleMatch"
                     className="field-input mono"
                     value={ruleMatchExpr}
                     onChange={(e) => setRuleMatchExpr(e.target.value)}
-                    placeholder="DOMAIN-SUFFIX,anthropic.com 或 IP-CIDR,1.1.1.0/24"
+                    placeholder="DOMAIN-SUFFIX,anthropic.com"
                     spellCheck={false}
                     autoComplete="off"
                     required
                   />
                 </div>
                 <div>
-                  <label className="field-label">策略动作</label>
+                  <label className="field-label">{t('traffic.ruleAction')}</label>
                   <Select.Root
                     value={rulePolicy}
                     onValueChange={(v) => setRulePolicy(v as TrafficPolicy)}
                   >
                     <Select.Trigger
                       className="radix-select-trigger field-trigger"
-                      aria-label="策略动作"
+                      aria-label={t('traffic.ruleAction')}
                     >
                       <Select.Value />
                       <Select.Icon>
@@ -569,7 +577,7 @@ export const TrafficView: React.FC = () => {
                               value={pol}
                               className="radix-select-item"
                             >
-                              <Select.ItemText>{policyLabel(pol)}</Select.ItemText>
+                              <Select.ItemText>{t(policyLabelKey(pol))}</Select.ItemText>
                               <Select.ItemIndicator className="radix-select-item-indicator">
                                 <Check size={12} aria-hidden="true" />
                               </Select.ItemIndicator>
@@ -586,8 +594,8 @@ export const TrafficView: React.FC = () => {
                   className="field-input"
                   value={ruleDesc}
                   onChange={(e) => setRuleDesc(e.target.value)}
-                  placeholder="可选备注说明（例如：开发机指定走日本住宅出口）"
-                  aria-label="可选备注说明"
+                  placeholder={t('traffic.ruleDescPlaceholder')}
+                  aria-label={t('traffic.ruleDescPlaceholder')}
                   autoComplete="off"
                 />
                 <button
@@ -595,7 +603,7 @@ export const TrafficView: React.FC = () => {
                   className="btn btn-primary"
                   disabled={addingRule}
                 >
-                  {addingRule ? '写入中…' : '保存规则'}
+                  {addingRule ? t('traffic.savingRule') : t('traffic.saveRule')}
                 </button>
               </div>
             </form>
@@ -611,7 +619,7 @@ export const TrafficView: React.FC = () => {
             const labelText = isAutoFallbackDesc
               ? r.kind === 'builtin_group'
                 ? null
-                : '自定义规则'
+                : t('traffic.customRule')
               : isDuplicatePlain
                 ? null
                 : cleanDesc;
@@ -631,7 +639,7 @@ export const TrafficView: React.FC = () => {
                       }`}
                       style={{ marginLeft: 8 }}
                     >
-                      {policyLabel(r.policy)}
+                      {t(policyLabelKey(r.policy))}
                     </span>
                   </div>
                   <div className="rule-desc">
@@ -670,27 +678,27 @@ export const TrafficView: React.FC = () => {
                             void deleteRule(r.id);
                           }}
                         >
-                          确认删除
+                          {t('traffic.confirmDeleteRule')}
                         </button>
                         <button
                           type="button"
                           className="table-action-btn"
                           onClick={() => setConfirmDeleteRuleId(null)}
                         >
-                          取消
+                          {t('traffic.cancel')}
                         </button>
                       </div>
                     ) : (
                       <button
                         type="button"
                         className="table-action-btn"
-                        title="删除规则"
-                        aria-label={`删除规则 ${r.name}`}
+                        title={t('traffic.delete')}
+                        aria-label={`${t('traffic.delete')} ${r.name}`}
                         style={{ color: 'var(--err)' }}
                         onClick={() => setConfirmDeleteRuleId(r.id)}
                       >
                         <Trash2 size={12} aria-hidden="true" />
-                        <span>删除</span>
+                        <span>{t('traffic.delete')}</span>
                       </button>
                     ))}
                   <Switch.Root

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Maximize2, Minimize2, Moon, Sun } from 'lucide-react';
 import { bridge, isTauriRuntime } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/i18n';
 import { BrandMark } from '@/components/Icons';
 import { LayoutShell } from '@/components/LayoutShell';
 import { CommandPalette } from '@/components/CommandPalette';
@@ -36,6 +37,8 @@ export const App: React.FC = () => {
     (s) => s.startTrafficSubscription
   );
   const syncSystemTheme = useAppStore((s) => s.syncSystemTheme);
+  const syncSystemLanguage = useAppStore((s) => s.syncSystemLanguage);
+  const { locale, languagePreference, t } = useI18n();
   const setOs = useAppStore((s) => s.setOs);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const toggleStageExpanded = useAppStore((s) => s.toggleStageExpanded);
@@ -95,6 +98,20 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-os', os);
   }, [os]);
+
+  useEffect(() => {
+    document.documentElement.lang = locale === 'en_us' ? 'en' : 'zh-CN';
+  }, [locale]);
+
+  useEffect(() => {
+    if (languagePreference !== 'system' || typeof window === 'undefined') {
+      return;
+    }
+    const onLangChange = () => syncSystemLanguage();
+    syncSystemLanguage();
+    window.addEventListener('languagechange', onLangChange);
+    return () => window.removeEventListener('languagechange', onLangChange);
+  }, [languagePreference, syncSystemLanguage]);
 
   useEffect(() => {
     let active = true;
@@ -228,7 +245,7 @@ export const App: React.FC = () => {
               onClick={toggleStageExpanded}
             >
               {stageExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-              <span>{stageExpanded ? '还原视口' : '展开视口'}</span>
+              <span>{stageExpanded ? t('preview.restoreViewport') : t('preview.expandViewport')}</span>
             </button>
             <button
               type="button"
@@ -236,7 +253,7 @@ export const App: React.FC = () => {
               onClick={toggleTheme}
             >
               {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-              <span>{theme === 'dark' ? '浅色模式' : '深色模式'}</span>
+              <span>{theme === 'dark' ? t('preview.lightMode') : t('preview.darkMode')}</span>
             </button>
           </div>
         </div>

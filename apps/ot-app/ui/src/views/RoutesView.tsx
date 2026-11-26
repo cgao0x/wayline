@@ -2,32 +2,33 @@ import React, { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowUpDown, Check, Plus, RefreshCw, Search } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n, type I18nKey } from '@/i18n';
 import { SignalBars } from '@/components/Icons';
 import type { RouteSource, RoutingMode } from '@/types/ipc';
 import '@/styles/views.css';
 
-const ROUTING_MODES: Array<{ id: RoutingMode; label: string }> = [
-  { id: 'smart_split', label: '智能分流' },
-  { id: 'ai_dedicated', label: 'AI 专线' },
-  { id: 'streaming', label: '流媒体' },
-  { id: 'global_proxy', label: '全局加密' },
+const ROUTING_MODES: Array<{ id: RoutingMode; labelKey: I18nKey }> = [
+  { id: 'smart_split', labelKey: 'routes.mode.smart_split' },
+  { id: 'ai_dedicated', labelKey: 'routes.mode.ai_dedicated' },
+  { id: 'streaming', labelKey: 'routes.mode.streaming' },
+  { id: 'global_proxy', labelKey: 'routes.mode.global_proxy' },
 ];
 
-const SOURCE_FILTERS: Array<{ id: 'all' | RouteSource; label: string }> = [
-  { id: 'all', label: '全部线路' },
-  { id: 'public_edge', label: '公共加速' },
-  { id: 'self_hosted', label: '自建云主机' },
-  { id: 'subscription', label: '第三方订阅' },
+const SOURCE_FILTERS: Array<{ id: 'all' | RouteSource; labelKey: I18nKey }> = [
+  { id: 'all', labelKey: 'routes.source.all' },
+  { id: 'public_edge', labelKey: 'routes.source.public_edge' },
+  { id: 'self_hosted', labelKey: 'routes.source.self_hosted' },
+  { id: 'subscription', labelKey: 'routes.source.subscription' },
 ];
 
-function sourceLabel(src: RouteSource): string {
+function sourceLabelKey(src: RouteSource): I18nKey {
   switch (src) {
     case 'public_edge':
-      return '公共加速';
+      return 'routes.source.public_edge';
     case 'self_hosted':
-      return '自建云主机';
+      return 'routes.source.self_hosted';
     case 'subscription':
-      return '第三方订阅';
+      return 'routes.source.subscription';
   }
 }
 
@@ -42,6 +43,7 @@ export const RoutesView: React.FC = () => {
   const benchmarkRoutes = useAppStore((s) => s.benchmarkRoutes);
   const selectRoute = useAppStore((s) => s.selectRoute);
   const openModal = useAppStore((s) => s.openModal);
+  const { t } = useI18n();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,21 +91,27 @@ export const RoutesView: React.FC = () => {
     <>
       <div className="telemetry-grid">
         <div className="metric-cell">
-          <div className="metric-label">当前出口</div>
+          <div className="metric-label">{t('routes.currentExit')}</div>
           <div
             className="metric-value"
-            title={connected ? activeRoute?.name ?? '未连接' : '未连接（直连）'}
+            title={
+              connected
+                ? activeRoute?.name ?? t('routes.unconnectedDirect')
+                : t('routes.unconnectedDirect')
+            }
           >
             <span
               className={`status-dot ${connected ? 'dot-ok pulse' : 'dot-muted'}`}
             />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {connected ? activeRoute?.name ?? '已连接' : '未连接（直连）'}
+              {connected
+                ? activeRoute?.name ?? t('routes.connected')
+                : t('routes.unconnectedDirect')}
             </span>
           </div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">端到端延迟</div>
+          <div className="metric-label">{t('routes.latency')}</div>
           <div className="metric-value mono tabular">
             {connected &&
             activeRoute?.latency_ms !== null &&
@@ -113,28 +121,28 @@ export const RoutesView: React.FC = () => {
           </div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">传输协议</div>
+          <div className="metric-label">{t('routes.protocol')}</div>
           <div className="metric-value">
-            {connected ? activeRoute?.protocol ?? 'VLESS Reality' : '待机'}
+            {connected ? activeRoute?.protocol ?? 'VLESS Reality' : t('routes.modeStandby')}
           </div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">分流状态</div>
+          <div className="metric-label">{t('routes.routeStatus')}</div>
           <div className="metric-value">
             {connected
               ? routingMode === 'ai_dedicated'
-                ? 'AI 专线规则就绪'
-                : 'TLS / 分流规则就绪'
-              : '本地直连待机'}
+                ? t('routes.aiRuleReady')
+                : t('routes.tlsRuleReady')
+              : t('routes.localStandby')}
           </div>
         </div>
       </div>
 
       <div className="telemetry-toolbar">
         <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          分流策略模式
+          {t('routes.policyMode')}
         </span>
-        <div className="seg-control" role="tablist" aria-label="分流模式">
+        <div className="seg-control" role="tablist" aria-label={t('routes.policyMode')}>
           {ROUTING_MODES.map((m) => (
             <button
               key={m.id}
@@ -144,7 +152,7 @@ export const RoutesView: React.FC = () => {
               className={`seg-btn${routingMode === m.id ? ' active' : ''}`}
               onClick={() => void setRoutingMode(m.id)}
             >
-              {m.label}
+              {t(m.labelKey)}
             </button>
           ))}
         </div>
@@ -159,7 +167,7 @@ export const RoutesView: React.FC = () => {
               className={`tab-link${routeFilter === f.id ? ' active' : ''}`}
               onClick={() => setRouteFilter(f.id)}
             >
-              {f.label} ({countBySource(f.id)})
+              {t(f.labelKey)} ({countBySource(f.id)})
             </button>
           ))}
         </div>
@@ -172,8 +180,8 @@ export const RoutesView: React.FC = () => {
               className="traffic-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索节点或地区…"
-              aria-label="搜索节点"
+              placeholder={t('routes.searchPlaceholder')}
+              aria-label={t('routes.searchPlaceholder')}
               spellCheck={false}
               autoComplete="off"
             />
@@ -186,7 +194,7 @@ export const RoutesView: React.FC = () => {
             onClick={() => setSortByLatency((v) => !v)}
           >
             <ArrowUpDown size={13} className="sort-icon" aria-hidden="true" />
-            <span>按延迟排序</span>
+            <span>{t('routes.sortLatency')}</span>
           </button>
           <button
             type="button"
@@ -200,9 +208,12 @@ export const RoutesView: React.FC = () => {
             <span className="tabular">
               {benchRunning
                 ? benchProgress && benchProgress.total > 0
-                  ? `测速中 (${benchProgress.done}/${benchProgress.total})`
-                  : '测速中…'
-                : '一键测速'}
+                  ? t('routes.benchmarkProgress', {
+                      done: benchProgress.done,
+                      total: benchProgress.total,
+                    })
+                  : t('routes.benchmarking')
+                : t('routes.benchmarkAll')}
             </span>
           </button>
         </div>
@@ -210,24 +221,24 @@ export const RoutesView: React.FC = () => {
 
       <div ref={scrollRef} className="virtual-table-scroll">
         <div className="virtual-route-header">
-          <div>线路</div>
-          <div>协议</div>
-          <div>适用场景</div>
-          <div>延迟</div>
-          <div>操作</div>
+          <div>{t('routes.colRoute')}</div>
+          <div>{t('routes.colProto')}</div>
+          <div>{t('routes.colScene')}</div>
+          <div>{t('routes.colLatency')}</div>
+          <div>{t('routes.colAction')}</div>
         </div>
 
         {filteredRoutes.length === 0 ? (
           <div className="empty-state-card">
             <div className="empty-state-title">
               {routes.length === 0
-                ? '尚未导入任何代理线路'
-                : '当前筛选条件下暂无可用线路'}
+                ? t('routes.emptyNoneTitle')
+                : t('routes.emptyFilterTitle')}
             </div>
             <div className="empty-state-desc">
               {routes.length === 0
-                ? '导入 http(s):// 订阅地址，或直接粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// 节点 URI 与 Clash YAML 即可开始使用。'
-                : '可以清除关键词与分类筛选，或导入新的订阅节点。'}
+                ? t('routes.emptyNoneDesc')
+                : t('routes.emptyFilterDesc')}
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
               {routes.length > 0 && (
@@ -239,7 +250,7 @@ export const RoutesView: React.FC = () => {
                     setSearchQuery('');
                   }}
                 >
-                  清除筛选
+                  {t('routes.clearFilter')}
                 </button>
               )}
               <button
@@ -248,7 +259,7 @@ export const RoutesView: React.FC = () => {
                 onClick={() => openModal('importSub')}
               >
                 <Plus size={13} aria-hidden="true" />
-                <span>导入订阅或节点</span>
+                <span>{t('routes.importOrPaste')}</span>
               </button>
             </div>
           </div>
@@ -295,10 +306,10 @@ export const RoutesView: React.FC = () => {
                       <span>{r.name}</span>
                     </div>
                     <div className="route-cell-sub">
-                      <span>{r.city || '全球'}</span>
-                      <span className="source-pill">{sourceLabel(r.source)}</span>
+                      <span>{r.city || t('routes.globalCity')}</span>
+                      <span className="source-pill">{t(sourceLabelKey(r.source))}</span>
                       {r.has_cf_fallback && (
-                        <span className="source-pill dual">CF Tunnel 双路</span>
+                        <span className="source-pill dual">{t('routes.cfDual')}</span>
                       )}
                     </div>
                   </div>
@@ -322,7 +333,7 @@ export const RoutesView: React.FC = () => {
                     {isCur ? (
                       <span className="connected-label">
                         <Check size={13} aria-hidden="true" />
-                        <span>已连接</span>
+                        <span>{t('routes.connected')}</span>
                       </span>
                     ) : (
                       <button
@@ -330,7 +341,7 @@ export const RoutesView: React.FC = () => {
                         className="table-action-btn"
                         onClick={() => void selectRoute(r.id)}
                       >
-                        切换
+                        {t('routes.switchBtn')}
                       </button>
                     )}
                   </div>

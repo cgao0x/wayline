@@ -19,6 +19,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/i18n';
 import { isTauriRuntime } from '@/api/bridge';
 import {
   BrandMark,
@@ -58,6 +59,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const runDiagnostics = useAppStore((s) => s.runDiagnostics);
   const setDiagOpen = useAppStore((s) => s.setDiagOpen);
   const triggerSync = useAppStore((s) => s.triggerSync);
+  const { t } = useI18n();
 
   const aiPanelRef = useRef<PanelImperativeHandle | null>(null);
   const syncingPanelRef = useRef(false);
@@ -111,19 +113,19 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     icon: React.FC<{ size?: number }>;
     count?: string;
   }> = [
-    { id: 'routes', label: '网络与线路', icon: Globe, count: String(routes.length) },
-    { id: 'servers', label: '云端主机', icon: Server, count: String(servers.length) },
-    { id: 'traffic', label: '流量与规则', icon: Activity },
-    { id: 'settings', label: '同步与设置', icon: Sliders },
+    { id: 'routes', label: t('shell.navRoutes'), icon: Globe, count: String(routes.length) },
+    { id: 'servers', label: t('shell.navServers'), icon: Server, count: String(servers.length) },
+    { id: 'traffic', label: t('shell.navTraffic'), icon: Activity },
+    { id: 'settings', label: t('shell.navSettings'), icon: Sliders },
   ];
 
   const headerMeta = (() => {
     switch (activeView) {
       case 'routes':
         return {
-          title: '网络与线路',
-          subtitle: '全球加速通道与自建节点统一调度',
-          btnLabel: '导入订阅',
+          title: t('shell.navRoutes'),
+          subtitle: t('shell.subRoutes'),
+          btnLabel: t('shell.btnImportSub'),
           btnIcon: Plus,
           spin: false,
           disabled: false,
@@ -131,9 +133,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         };
       case 'servers':
         return {
-          title: '云端主机',
-          subtitle: 'SSH 接入的云端服务器状态与编排',
-          btnLabel: '接入主机',
+          title: t('shell.navServers'),
+          subtitle: t('shell.subServers'),
+          btnLabel: t('shell.btnAddServer'),
           btnIcon: Plus,
           spin: false,
           disabled: false,
@@ -141,14 +143,14 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         };
       case 'traffic':
         return {
-          title: '流量与规则',
-          subtitle: '实时连接监控、策略覆写与分流规则',
+          title: t('shell.navTraffic'),
+          subtitle: t('shell.subTraffic'),
           btnLabel:
             diagState === 'running'
-              ? '体检中…'
+              ? t('shell.btnRunningDiag')
               : diagOpen
-                ? '收起体检'
-                : '网络体检',
+                ? t('shell.btnHideDiag')
+                : t('shell.btnRunDiag'),
           btnIcon: Shield,
           spin: diagState === 'running',
           disabled: diagState === 'running',
@@ -163,9 +165,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       case 'settings':
       default:
         return {
-          title: '同步与设置',
-          subtitle: '多端云同步、订阅源与 AI 运维权限',
-          btnLabel: syncing ? '同步中…' : '立即同步',
+          title: t('shell.navSettings'),
+          subtitle: t('shell.subSettings'),
+          btnLabel: syncing ? t('shell.btnSyncing') : t('shell.btnSyncNow'),
           btnIcon: RefreshCw,
           spin: syncing,
           disabled: syncing,
@@ -210,11 +212,11 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
           <button
             type="button"
             className="cmd-trigger"
-            aria-label="搜索命令或节点"
+            aria-label={t('shell.searchCmd')}
             onClick={() => setCommandPaletteOpen(true)}
           >
             <Search size={13} aria-hidden="true" />
-            <span>搜索命令</span>
+            <span>{t('shell.searchCmd')}</span>
             <span className="kbd-hint">{shortcutLabel('K', os)}</span>
           </button>
           <button
@@ -236,11 +238,11 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 onClick={toggleAiOpen}
               >
                 <PanelRight size={14} aria-hidden="true" />
-                <span>AI 助手</span>
+                <span>{t('shell.aiAssistant')}</span>
               </button>
             </Tooltip.Trigger>
             <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-              显示或收起 AI 助手 ({shortcutLabel('I', os)})
+              {t('shell.aiTooltip')} ({shortcutLabel('I', os)})
               <Tooltip.Arrow className="radix-tooltip-arrow" />
             </Tooltip.Content>
           </Tooltip.Root>
@@ -374,20 +376,20 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             <div className="rail-divider" />
 
             <div className="rail-section-head">
-              <span>云端主机</span>
+              <span>{t('shell.sectionServers')}</span>
               <Tooltip.Root>
                 <Tooltip.Trigger asChild>
                   <button
                     type="button"
                     className="rail-mini-btn"
-                    aria-label="接入云端主机"
+                    aria-label={t('shell.addServerTip')}
                     onClick={() => openModal('addServer')}
                   >
                     <Plus size={13} aria-hidden="true" />
                   </button>
                 </Tooltip.Trigger>
                 <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-                  接入新的云端主机 (SSH)
+                  {t('shell.addServerTip')}
                   <Tooltip.Arrow className="radix-tooltip-arrow" />
                 </Tooltip.Content>
               </Tooltip.Root>
@@ -435,7 +437,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                       connected ? 'dot-ok pulse' : 'dot-muted'
                     }`}
                   />
-                  <span>{connected ? '已保护' : '未连接'}</span>
+                  <span>{connected ? t('shell.statusProtected') : t('shell.statusDisconnected')}</span>
                 </div>
                 <span
                   className={`dock-latency tabular${
@@ -448,20 +450,20 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 >
                   {connected
                     ? `${activeRoute?.latency_ms ?? '--'} ms`
-                    : '待机'}
+                    : t('shell.standby')}
                 </span>
               </div>
               <div
                 className="conn-dock-meta"
                 title={
                   connected
-                    ? activeRoute?.name ?? '系统流量直连待机'
-                    : '系统流量直连待机'
+                    ? activeRoute?.name ?? t('shell.directStandby')
+                    : t('shell.directStandby')
                 }
               >
                 {connected
-                  ? activeRoute?.name ?? '系统流量直连待机'
-                  : '系统流量直连待机'}
+                  ? activeRoute?.name ?? t('shell.directStandby')
+                  : t('shell.directStandby')}
               </div>
             </div>
 

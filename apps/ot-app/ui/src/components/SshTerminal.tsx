@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Copy, Sparkles } from 'lucide-react';
 import { bridge, encodeBase64Utf8, SHELL_SNIPPETS } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/i18n';
 import type { ServerOverview, SshAuthMethod } from '@/types/ipc';
 
 type ServerWithOptionalAuth = ServerOverview & {
@@ -68,6 +69,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
   server,
   visible = true,
 }) => {
+  const { t } = useI18n();
   const theme = useAppStore((s) => s.theme);
   const pushToast = useAppStore((s) => s.pushToast);
   const setActivePtySessionId = useAppStore((s) => s.setActivePtySessionId);
@@ -291,7 +293,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
             {server.username}@{server.name} ({server.host}:{server.port})
           </span>
           <span className="term-bar-algo">
-            {connected ? formatAuthLabel(server) : '已断开'}
+            {connected ? formatAuthLabel(server) : t('terminal.disconnected')}
           </span>
         </div>
         <div className="term-bar-actions">
@@ -301,7 +303,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
             onClick={() => void handleSendToAi()}
           >
             <Sparkles size={11} aria-hidden="true" />
-            <span>发给 AI 分析</span>
+            <span>{t('terminal.btnAi')}</span>
           </button>
           <button
             className="term-btn"
@@ -309,17 +311,17 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
             onClick={() => void handleCopyOutput()}
           >
             <Copy size={11} aria-hidden="true" />
-            <span>复制输出</span>
+            <span>{t('terminal.btnCopy')}</span>
           </button>
           <button className="term-btn" type="button" onClick={handleClear}>
-            清屏
+            {t('terminal.btnClear')}
           </button>
           <button
             className="term-btn"
             type="button"
             onClick={() => void handleToggleConnection()}
           >
-            {connected ? '断开' : '重连'}
+            {connected ? t('terminal.btnDisconnect') : t('terminal.btnReconnect')}
           </button>
         </div>
       </div>

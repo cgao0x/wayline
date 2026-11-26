@@ -28,8 +28,10 @@ import {
   formatAppError,
   type HostKeyChallenge,
   type HostScope,
+  type LanguagePreference,
   type NetworkSnapshot,
   type OsPlatform,
+  type ResolvedLocale,
   type RouteNode,
   type RouteSource,
   type RoutingMode,
@@ -46,6 +48,12 @@ import {
   type UnsubscribeFn,
   type UpdateServerParams,
 } from '@/types/ipc';
+import {
+  loadCachedLanguagePreference,
+  resolveLanguagePreference,
+  saveCachedLanguagePreference,
+  translate,
+} from '@/i18n';
 
 const DELETED_SESSIONS_KEY = 'opentruth:deleted_ai_sessions';
 
@@ -287,6 +295,8 @@ export interface AppStoreState {
   os: OsPlatform;
   themePreference: ThemePreference;
   theme: ThemeMode;
+  languagePreference: LanguagePreference;
+  locale: ResolvedLocale;
   stageExpanded: boolean;
   activeView: ActiveView;
   aiOpen: boolean;
@@ -343,6 +353,8 @@ export interface AppStoreState {
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   syncSystemTheme: () => void;
+  setLanguagePreference: (pref: LanguagePreference) => void;
+  syncSystemLanguage: () => void;
   toggleStageExpanded: () => void;
   setActiveView: (view: ActiveView) => void;
   setAiOpen: (open: boolean) => void;
@@ -431,10 +443,14 @@ export interface AppStoreState {
   resetDemo: () => Promise<void>;
 }
 
-export const useAppStore = create<AppStoreState>((set, get) => ({
+export const useAppStore = create<AppStoreState>((set, get) => {
+  const initialLangPref = loadCachedLanguagePreference();
+  return {
   os: detectInitialOs(),
   themePreference: 'system',
   theme: 'light',
+  languagePreference: initialLangPref,
+  locale: resolveLanguagePreference(initialLangPref),
   stageExpanded: false,
   activeView: 'routes',
   aiOpen: true,
@@ -521,6 +537,35 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  setLanguagePreference: (pref) => {
+    const resolved = resolveLanguagePreference(pref);
+    saveCachedLanguagePreference(pref);
+    set((s) => ({
+      languagePreference: pref,
+      locale: resolved,
+      settings: s.settings ? { ...s.settings, language: pref } : s.settings,
+    }));
+    const label = translate(resolved, `settings.lang.${pref}`);
+    get().pushToast(
+      translate(resolved, 'settings.langUpdatedToast', { label }),
+      'ok'
+    );
+    void bridge
+      .sys_update_settings({ language: pref })
+      .then((updated) =>
+        set((s) => ({
+          settings: mergeSettingsPreservingMeta(s.settings, updated),
+        }))
+      )
+      .catch(() => undefined);
+  },
+
+  syncSystemLanguage: () => {
+    if (get().languagePreference === 'system') {
+      set({ locale: resolveLanguagePreference('system') });
+    }
+  },
+
   toggleStageExpanded: () => set((s) => ({ stageExpanded: !s.stageExpanded })),
 
   setActiveView: (activeView) => set({ activeView }),
@@ -579,6 +624,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         filteredSessions.length > 0 ? filteredSessions : rawSessions;
       const themePref: ThemePreference = settings.theme ?? 'system';
       const resolvedTheme = resolveThemePreference(themePref);
+      const langPref: LanguagePreference = settings.language ?? 'system';
+      const resolvedLocale = resolveLanguagePreference(langPref);
+      saveCachedLanguagePreference(langPref);
 
       set((s) => ({
         network,
@@ -595,6 +643,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings: mergeSettingsPreservingMeta(s.settings, settings),
         themePreference: themePref,
         theme: resolvedTheme,
+        languagePreference: langPref,
+        locale: resolvedLocale,
         auditLogs,
         initialized: true,
       }));
@@ -640,10 +690,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       listen<AppSettingsDto>('sys:settings-changed', (event) => {
         const next = event.payload;
         const themePref: ThemePreference = next.theme ?? get().themePreference;
+        const langPref: LanguagePreference =
+          next.language ?? get().languagePreference;
+        saveCachedLanguagePreference(langPref);
         set((s) => ({
           settings: mergeSettingsPreservingMeta(s.settings, next),
           themePreference: themePref,
           theme: resolveThemePreference(themePref),
+          languagePreference: langPref,
+          locale: resolveLanguagePreference(langPref),
         }));
       }),
       listen<DaemonCoreExitedEvent>('daemon:core-exited', (event) => {
@@ -1322,10 +1377,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     try {
       const settings = await bridge.sys_get_settings();
       const themePref: ThemePreference = settings.theme ?? get().themePreference;
+      const langPref: LanguagePreference =
+        settings.language ?? get().languagePreference;
+      saveCachedLanguagePreference(langPref);
       set((s) => ({
         settings: mergeSettingsPreservingMeta(s.settings, settings),
         themePreference: themePref,
         theme: resolveThemePreference(themePref),
+        languagePreference: langPref,
+        locale: resolveLanguagePreference(langPref),
       }));
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
@@ -1337,10 +1397,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const updated = await bridge.sys_update_settings(patch);
       const nextThemePref: ThemePreference =
         patch.theme ?? updated.theme ?? get().themePreference;
+      const nextLangPref: LanguagePreference =
+        patch.language ?? updated.language ?? get().languagePreference;
+      saveCachedLanguagePreference(nextLangPref);
       set((s) => ({
         settings: mergeSettingsPreservingMeta(s.settings, updated),
         themePreference: nextThemePref,
         theme: resolveThemePreference(nextThemePref),
+        languagePreference: nextLangPref,
+        locale: resolveLanguagePreference(nextLangPref),
       }));
       if (typeof patch.tun_mode === 'boolean' || typeof patch.auto_failover === 'boolean') {
         void get().loadNetwork();
@@ -1427,4 +1492,5 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       get().pushToast(extractErrorMessage(err), 'err');
     }
   },
-}));
+};
+});
