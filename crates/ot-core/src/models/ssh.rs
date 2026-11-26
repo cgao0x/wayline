@@ -91,3 +91,12 @@ pub struct KnownHostEntry {
     pub first_seen_at: i64,
     pub last_verified_at: i64,
 }
+
+/// Internal DB/sync projection for server metadata without plaintext secrets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServerRecord {
+    pub overview: ServerOverview,
+    pub auth_method: SshAuthMethod,
+    pub created_at: i64,
+    pub updated_at: i64,
+}

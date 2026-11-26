@@ -1,9 +1,13 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use ot_core::models::{ActiveConnectionItem, TrafficPolicy};
 use ot_core::{AppError, AppResult};
+
+const MIHOMO_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Default mihomo control socket / pipe address per OS.
 pub fn default_mihomo_controller_addr() -> String {
@@ -140,6 +144,10 @@ impl MihomoClient {
         &self.controller_addr
     }
 
+    pub fn controller_secret(&self) -> &str {
+        &self.secret
+    }
+
     async fn connect_stream(&self) -> AppResult<Box<dyn AsyncReadWriteUnpin>> {
         #[cfg(unix)]
         {
@@ -173,65 +181,83 @@ impl MihomoClient {
         path_and_query: &str,
         body: Option<&[u8]>,
     ) -> AppResult<(u16, Vec<u8>)> {
-        let mut stream = self.connect_stream().await?;
-        let body_bytes = body.unwrap_or(&[]);
-        let mut req = format!(
-            "{method} {path_and_query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
-            self.secret
-        );
-        if !body_bytes.is_empty() {
-            req.push_str(&format!(
-                "Content-Type: application/json\r\nContent-Length: {}\r\n",
-                body_bytes.len()
-            ));
-        }
-        req.push_str("\r\n");
+        let fut = async {
+            let mut stream = self.connect_stream().await?;
+            let body_bytes = body.unwrap_or(&[]);
+            let mut req = format!(
+                "{method} {path_and_query} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
+                self.secret
+            );
+            if !body_bytes.is_empty() {
+                req.push_str(&format!(
+                    "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                    body_bytes.len()
+                ));
+            }
+            req.push_str("\r\n");
 
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| AppError::KernelError {
-                message: format!("mihomo request write failed: {e}"),
-            })?;
-        if !body_bytes.is_empty() {
             stream
-                .write_all(body_bytes)
+                .write_all(req.as_bytes())
                 .await
                 .map_err(|e| AppError::KernelError {
-                    message: format!("mihomo body write failed: {e}"),
+                    message: format!("mihomo request write failed: {e}"),
                 })?;
-        }
-        stream.flush().await.map_err(|e| AppError::KernelError {
-            message: format!("mihomo flush failed: {e}"),
-        })?;
-
-        let mut raw = Vec::new();
-        stream
-            .read_to_end(&mut raw)
-            .await
-            .map_err(|e| AppError::KernelError {
-                message: format!("mihomo response read failed: {e}"),
+            if !body_bytes.is_empty() {
+                stream
+                    .write_all(body_bytes)
+                    .await
+                    .map_err(|e| AppError::KernelError {
+                        message: format!("mihomo body write failed: {e}"),
+                    })?;
+            }
+            stream.flush().await.map_err(|e| AppError::KernelError {
+                message: format!("mihomo flush failed: {e}"),
             })?;
 
-        parse_http_response(&raw)
+            let mut raw = Vec::new();
+            stream
+                .read_to_end(&mut raw)
+                .await
+                .map_err(|e| AppError::KernelError {
+                    message: format!("mihomo response read failed: {e}"),
+                })?;
+
+            parse_http_response(&raw)
+        };
+
+        tokio::time::timeout(MIHOMO_HTTP_TIMEOUT, fut)
+            .await
+            .map_err(|_| AppError::KernelError {
+                message: format!(
+                    "mihomo controller request timed out after {}s: {method} {path_and_query}",
+                    MIHOMO_HTTP_TIMEOUT.as_secs()
+                ),
+            })?
     }
 
     /// Stream real-time `{ up, down }` throughput ticks from `GET /traffic`.
     pub async fn get_traffic_stream(&self) -> AppResult<mpsc::Receiver<MihomoTrafficTick>> {
-        let mut stream = self.connect_stream().await?;
-        let req = format!(
-            "GET /traffic HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nConnection: keep-alive\r\n\r\n",
-            self.secret
-        );
-        stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| AppError::KernelError {
-                message: format!("failed to open /traffic stream: {e}"),
+        let stream = tokio::time::timeout(MIHOMO_HTTP_TIMEOUT, async {
+            let mut stream = self.connect_stream().await?;
+            let req = format!(
+                "GET /traffic HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nConnection: keep-alive\r\n\r\n",
+                self.secret
+            );
+            stream
+                .write_all(req.as_bytes())
+                .await
+                .map_err(|e| AppError::KernelError {
+                    message: format!("failed to open /traffic stream: {e}"),
+                })?;
+            stream.flush().await.map_err(|e| AppError::KernelError {
+                message: format!("failed to flush /traffic request: {e}"),
             })?;
-        stream.flush().await.map_err(|e| AppError::KernelError {
-            message: format!("failed to flush /traffic request: {e}"),
-        })?;
+            Ok::<_, AppError>(stream)
+        })
+        .await
+        .map_err(|_| AppError::KernelError {
+            message: "timed out connecting to mihomo /traffic stream".to_string(),
+        })??;
 
         let (tx, rx) = mpsc::channel(64);
         tokio::spawn(async move {

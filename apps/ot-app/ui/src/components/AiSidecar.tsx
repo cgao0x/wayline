@@ -1,20 +1,26 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
+  Activity,
+  AlertCircle,
   ArrowUp,
   Bolt,
   Check,
   ChevronDown,
+  ChevronUp,
+  Clock,
   Copy,
   Lock,
   Plus,
+  RotateCcw,
   Server,
+  Settings,
   Shield,
   Sparkles,
   Square,
+  Trash2,
   X,
-  Activity,
 } from 'lucide-react';
 import { AVAILABLE_MODELS, PROMPT_PRESETS } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
@@ -28,10 +34,12 @@ function decodeBasicEntities(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-function renderFormattedText(raw: string): React.ReactNode {
-  const tokenRegex = /(<strong>[\s\S]*?<\/strong>|<code>[\s\S]*?<\/code>)/g;
+function renderInlineFormatted(raw: string): React.ReactNode {
+  const tokenRegex =
+    /(<strong>[\s\S]*?<\/strong>|<code>[\s\S]*?<\/code>|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g;
   const parts = raw.split(tokenRegex);
   return parts.map((part, idx) => {
+    if (!part) return null;
     if (part.startsWith('<strong>') && part.endsWith('</strong>')) {
       return (
         <strong key={idx}>{decodeBasicEntities(part.slice(8, -9))}</strong>
@@ -40,14 +48,144 @@ function renderFormattedText(raw: string): React.ReactNode {
     if (part.startsWith('<code>') && part.endsWith('</code>')) {
       return <code key={idx}>{decodeBasicEntities(part.slice(6, -7))}</code>;
     }
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{decodeBasicEntities(part.slice(2, -2))}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return <code key={idx}>{decodeBasicEntities(part.slice(1, -1))}</code>;
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={idx}>{decodeBasicEntities(part.slice(1, -1))}</em>;
+    }
     return <React.Fragment key={idx}>{decodeBasicEntities(part)}</React.Fragment>;
   });
 }
 
-function planStatusLabel(status: AiExecutionPlanDto['status']): {
+function renderMarkdownBlocks(
+  text: string,
+  onCopyCode: (code: string) => void
+): React.ReactNode {
+  const segments = text.split(/(```[\s\S]*?```)/g);
+  return segments.map((seg, segIdx) => {
+    if (!seg) return null;
+    if (seg.startsWith('```') && seg.endsWith('```')) {
+      const inner = seg.slice(3, -3);
+      const firstNl = inner.indexOf('\n');
+      const lang = firstNl >= 0 ? inner.slice(0, firstNl).trim() : '';
+      const code = (firstNl >= 0 ? inner.slice(firstNl + 1) : inner).replace(/\n$/, '');
+      return (
+        <div key={`code-${segIdx}`} className="ai-md-code-wrap">
+          {lang && <div className="ai-md-code-lang">{lang}</div>}
+          <pre className="ai-md-pre">
+            <code>{code}</code>
+          </pre>
+          <button
+            type="button"
+            className="plan-copy-btn"
+            title="复制代码块"
+            onClick={() => onCopyCode(code)}
+          >
+            <Copy size={11} />
+          </button>
+        </div>
+      );
+    }
+
+    const lines = seg.split(/\r?\n/);
+    const elements: React.ReactNode[] = [];
+    let ulItems: string[] = [];
+    let olItems: string[] = [];
+
+    const flushLists = (keyPrefix: string) => {
+      if (ulItems.length > 0) {
+        elements.push(
+          <ul key={`${keyPrefix}-ul-${elements.length}`} className="ai-md-list">
+            {ulItems.map((item, idx) => (
+              <li key={idx}>{renderInlineFormatted(item)}</li>
+            ))}
+          </ul>
+        );
+        ulItems = [];
+      }
+      if (olItems.length > 0) {
+        elements.push(
+          <ol key={`${keyPrefix}-ol-${elements.length}`} className="ai-md-list ordered">
+            {olItems.map((item, idx) => (
+              <li key={idx}>{renderInlineFormatted(item)}</li>
+            ))}
+          </ol>
+        );
+        olItems = [];
+      }
+    };
+
+    lines.forEach((line, lineIdx) => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        flushLists(`${segIdx}-${lineIdx}`);
+        return;
+      }
+
+      const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+      if (ulMatch) {
+        if (olItems.length > 0) flushLists(`${segIdx}-${lineIdx}`);
+        ulItems.push(ulMatch[1]);
+        return;
+      }
+
+      const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+      if (olMatch) {
+        if (ulItems.length > 0) flushLists(`${segIdx}-${lineIdx}`);
+        olItems.push(olMatch[1]);
+        return;
+      }
+
+      flushLists(`${segIdx}-${lineIdx}`);
+
+      const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+      if (hMatch) {
+        elements.push(
+          <div
+            key={`${segIdx}-h-${lineIdx}`}
+            className={`ai-md-heading level-${hMatch[1].length}`}
+          >
+            {renderInlineFormatted(hMatch[2])}
+          </div>
+        );
+        return;
+      }
+
+      if (trimmed.startsWith('> ')) {
+        elements.push(
+          <blockquote key={`${segIdx}-q-${lineIdx}`} className="ai-md-quote">
+            {renderInlineFormatted(trimmed.slice(2))}
+          </blockquote>
+        );
+        return;
+      }
+
+      elements.push(
+        <p key={`${segIdx}-p-${lineIdx}`} className="ai-md-p">
+          {renderInlineFormatted(trimmed)}
+        </p>
+      );
+    });
+
+    flushLists(`${segIdx}-end`);
+    return <React.Fragment key={`seg-${segIdx}`}>{elements}</React.Fragment>;
+  });
+}
+
+function planStatusLabel(
+  status: AiExecutionPlanDto['status'],
+  isExpired: boolean
+): {
   dotClass: string;
   text: string;
 } {
+  if (status === 'pending_approval' && isExpired) {
+    return { dotClass: 'dot-err', text: '已过期' };
+  }
   switch (status) {
     case 'completed':
       return { dotClass: 'dot-ok', text: '执行完成' };
@@ -80,6 +218,13 @@ function planRiskBadge(risk: AiExecutionPlanDto['risk']): {
   }
 }
 
+function formatCountdown(sec: number): string {
+  const safe = Math.max(0, sec);
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export const AiSidecar: React.FC = () => {
   const os = useAppStore((s) => s.os);
   const servers = useAppStore((s) => s.servers);
@@ -92,11 +237,14 @@ export const AiSidecar: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
 
   const setAiOpen = useAppStore((s) => s.setAiOpen);
+  const setActiveView = useAppStore((s) => s.setActiveView);
   const setAiScope = useAppStore((s) => s.setAiScope);
   const setSelectedServerId = useAppStore((s) => s.setSelectedServerId);
   const setAiDraftPrompt = useAppStore((s) => s.setAiDraftPrompt);
   const setAiAttachedTerminalCtx = useAppStore((s) => s.setAiAttachedTerminalCtx);
   const createNewAiSession = useAppStore((s) => s.createNewAiSession);
+  const selectAiSession = useAppStore((s) => s.selectAiSession);
+  const deleteAiSession = useAppStore((s) => s.deleteAiSession);
   const sendAiPrompt = useAppStore((s) => s.sendAiPrompt);
   const approveAiPlan = useAppStore((s) => s.approveAiPlan);
   const cancelAiPlan = useAppStore((s) => s.cancelAiPlan);
@@ -105,10 +253,33 @@ export const AiSidecar: React.FC = () => {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
+  const [expandedAstPlans, setExpandedAstPlans] = useState<Record<string, boolean>>({});
+  const [ctxPreviewOpen, setCtxPreviewOpen] = useState(false);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   const activeSession =
     aiSessions.find((s) => s.id === activeSessionId) ?? aiSessions[0] ?? null;
   const messages = activeSession?.messages ?? [];
+
+  const hasPendingApproval = useMemo(
+    () => messages.some((m) => m.plan?.status === 'pending_approval'),
+    [messages]
+  );
+
+  useEffect(() => {
+    if (!hasPendingApproval) return;
+    setNowSec(Math.floor(Date.now() / 1000));
+    const timer = setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasPendingApproval]);
+
+  useEffect(() => {
+    if (!aiAttachedTerminalCtx) {
+      setCtxPreviewOpen(false);
+    }
+  }, [aiAttachedTerminalCtx]);
 
   const requireApproval = settings?.require_approval ?? true;
   const aiModel = settings?.ai_model ?? AVAILABLE_MODELS[0];
@@ -151,19 +322,22 @@ export const AiSidecar: React.FC = () => {
     void sendAiPrompt(text);
   };
 
-  const handleCopyCommand = async (cmd: string) => {
+  const handleCopyText = async (cmd: string, label = '已复制执行命令') => {
     try {
       await navigator.clipboard.writeText(cmd);
-      pushToast('已复制执行命令', 'ok');
+      pushToast(label, 'ok');
     } catch {
-      pushToast('复制命令失败', 'warn');
+      pushToast('复制失败', 'warn');
     }
   };
 
   const renderGreetingContent = (msgId: string, content: string): string => {
-    if (msgId !== 'm0' || servers.length === 0) return content;
+    if (msgId !== 'm0' && !content.includes('已挂载云主机舰队')) return content;
+    if (servers.length === 0) {
+      return '当前尚未接入云端主机，你可以先在「云端主机」接入节点，或在「网络与线路」导入订阅，再下达运维或诊断指令。';
+    }
     if (aiScope.type === 'all') {
-      return `已挂载云主机舰队。当前作用域 <strong>全部 ${servers.length} 台主机</strong>。你可以直接下达运维指令，<code>Mutation</code> 变更命令默认需 SHA-256 审批。`;
+      return `已挂载云端主机舰队。当前作用域 <strong>全部 ${servers.length} 台主机</strong>。你可以在「网络与线路」「云端主机」「同步与设置」间协同排查，<code>Mutation</code> 变更命令默认需 SHA-256 审批。`;
     }
     const curHost = servers.find((s) => s.id === aiScope.server_id) ?? servers[0];
     if (!curHost) return content;
@@ -172,9 +346,18 @@ export const AiSidecar: React.FC = () => {
       .map((sv) => `<code>${sv.name}</code>`)
       .join(' 与 ');
     const svcStatus = curHost.status === 'warn' ? '存在高负载告警' : '运行正常';
-    return `已挂载云主机舰队。当前作用域 <strong>${curHost.name}</strong>${
+    return `已挂载云端主机舰队。当前作用域 <strong>${curHost.name}</strong>${
       svcTags ? `（${svcTags} ${svcStatus}）` : ''
     }。你可以直接下达运维指令，<code>Mutation</code> 变更命令默认需 SHA-256 审批。`;
+  };
+
+  const findPromptForPlan = (msgIdx: number, planTitle: string): string => {
+    for (let i = msgIdx - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user' && messages[i].content.trim()) {
+        return messages[i].content.split('\n\n[已附带终端上下文')[0].trim();
+      }
+    }
+    return `请重新生成并执行计划：${planTitle}`;
   };
 
   return (
@@ -205,7 +388,7 @@ export const AiSidecar: React.FC = () => {
                     </Select.Item>
                   ))}
                   <Select.Item value="all" className="radix-select-item">
-                    <Select.ItemText>@全部主机 ({servers.length} 台)</Select.ItemText>
+                    <Select.ItemText>@全部 ({servers.length}台)</Select.ItemText>
                     <Select.ItemIndicator className="radix-select-item-indicator">
                       <Check size={12} />
                     </Select.ItemIndicator>
@@ -272,12 +455,108 @@ export const AiSidecar: React.FC = () => {
         </div>
       </div>
 
+      {/* History Session Switcher Bar */}
+      {aiSessions.length > 0 && (
+        <div className="sidecar-session-bar">
+          <Select.Root
+            value={activeSession?.id ?? activeSessionId}
+            onValueChange={selectAiSession}
+          >
+            <Select.Trigger
+              className="radix-select-trigger session-trigger"
+              aria-label="切换历史对话会话"
+            >
+              <Select.Value />
+              <Select.Icon>
+                <ChevronDown size={11} />
+              </Select.Icon>
+            </Select.Trigger>
+            <Select.Portal>
+              <Select.Content className="radix-select-content" position="popper" sideOffset={4}>
+                <Select.Viewport className="radix-select-viewport">
+                  {aiSessions.map((sess) => (
+                    <Select.Item key={sess.id} value={sess.id} className="radix-select-item">
+                      <Select.ItemText>
+                        {sess.title} ({sess.messages.length}条)
+                      </Select.ItemText>
+                      <Select.ItemIndicator className="radix-select-item-indicator">
+                        <Check size={12} />
+                      </Select.ItemIndicator>
+                    </Select.Item>
+                  ))}
+                </Select.Viewport>
+              </Select.Content>
+            </Select.Portal>
+          </Select.Root>
+          <button
+            type="button"
+            className="icon-close-btn"
+            title="删除当前历史会话"
+            aria-label="删除当前历史会话"
+            onClick={() => {
+              if (activeSession) {
+                void deleteAiSession(activeSession.id);
+              }
+            }}
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      )}
+
       <div className="ai-stream" ref={streamRef}>
-        {messages.map((m) => {
+        {messages.map((m, msgIdx) => {
           if (m.role === 'user') {
             return (
               <div key={m.id} className="msg-user">
                 {m.content}
+              </div>
+            );
+          }
+
+          if (m.error_info) {
+            const info = m.error_info;
+            return (
+              <div key={m.id} className="ai-error-card">
+                <div className="ai-error-head">
+                  <AlertCircle size={14} />
+                  <span>AI 响应失败</span>
+                </div>
+                <div className="ai-error-reason">{info.reason}</div>
+                <div className="ai-error-actions">
+                  {(info.is_key_error || info.is_ollama_error) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ height: 26, fontSize: 11.5 }}
+                      onClick={() => setActiveView('settings')}
+                    >
+                      <Settings size={12} />
+                      <span>
+                        {info.is_ollama_error
+                          ? '前往检查 Ollama'
+                          : '前往设置配置 Key'}
+                      </span>
+                    </button>
+                  )}
+                  {info.retry_prompt && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ height: 26, fontSize: 11.5 }}
+                      disabled={aiStreaming}
+                      onClick={() =>
+                        void sendAiPrompt(
+                          info.retry_prompt!,
+                          info.retry_attached_ctx ?? null
+                        )
+                      }
+                    >
+                      <RotateCcw size={12} />
+                      <span>重试</span>
+                    </button>
+                  )}
+                </div>
               </div>
             );
           }
@@ -293,14 +572,23 @@ export const AiSidecar: React.FC = () => {
               </div>
               {renderedContent && (
                 <div className="msg-ai-text">
-                  {renderFormattedText(renderedContent)}
+                  {renderMarkdownBlocks(renderedContent, (code) =>
+                    void handleCopyText(code, '已复制代码块')
+                  )}
                 </div>
               )}
 
               {plan && (() => {
                 const riskMeta = planRiskBadge(plan.risk);
-                const stateMeta = planStatusLabel(plan.status);
+                const remainingSec = Math.max(0, plan.expires_at - nowSec);
+                const isExpired =
+                  plan.status === 'pending_approval' && remainingSec <= 0;
+                const stateMeta = planStatusLabel(plan.status, isExpired);
                 const logs = plan.logs ?? [];
+                const astExpanded = Boolean(expandedAstPlans[plan.plan_id]);
+                const shouldCollapseAst =
+                  plan.ast_summary.length > 2 && !astExpanded;
+
                 return (
                   <div className="plan-box">
                     <div className="plan-head">
@@ -315,16 +603,57 @@ export const AiSidecar: React.FC = () => {
                       <span className="plan-state">
                         <span className={`status-dot ${stateMeta.dotClass}`} />
                         <span>{stateMeta.text}</span>
+                        {plan.status === 'pending_approval' && !isExpired && (
+                          <span className="plan-ttl-badge mono tabular">
+                            <Clock size={10} />
+                            <span>{formatCountdown(remainingSec)}</span>
+                          </span>
+                        )}
                       </span>
                     </div>
 
                     {plan.ast_summary.length > 0 && (
                       <div className="plan-ast">
-                        {plan.ast_summary.map((item, idx) => (
-                          <span key={idx} className="plan-ast-chip">
-                            {item}
-                          </span>
-                        ))}
+                        {shouldCollapseAst ? (
+                          <button
+                            type="button"
+                            className="plan-ast-chip clickable"
+                            onClick={() =>
+                              setExpandedAstPlans((prev) => ({
+                                ...prev,
+                                [plan.plan_id]: true,
+                              }))
+                            }
+                          >
+                            <span>
+                              AST 检查 ({plan.ast_summary.length} 项) · 点击展开
+                            </span>
+                            <ChevronDown size={10} />
+                          </button>
+                        ) : (
+                          <>
+                            {plan.ast_summary.map((item, idx) => (
+                              <span key={idx} className="plan-ast-chip">
+                                {item}
+                              </span>
+                            ))}
+                            {plan.ast_summary.length > 2 && (
+                              <button
+                                type="button"
+                                className="plan-ast-chip clickable"
+                                onClick={() =>
+                                  setExpandedAstPlans((prev) => ({
+                                    ...prev,
+                                    [plan.plan_id]: false,
+                                  }))
+                                }
+                              >
+                                <span>收起</span>
+                                <ChevronUp size={10} />
+                              </button>
+                            )}
+                          </>
+                        )}
                         <span className="plan-ast-chip">
                           SHA256:{plan.command_sha256.slice(0, 8)}
                         </span>
@@ -337,7 +666,7 @@ export const AiSidecar: React.FC = () => {
                         type="button"
                         className="plan-copy-btn"
                         title="复制命令"
-                        onClick={() => void handleCopyCommand(plan.command)}
+                        onClick={() => void handleCopyText(plan.command)}
                       >
                         <Copy size={12} />
                       </button>
@@ -372,15 +701,31 @@ export const AiSidecar: React.FC = () => {
                         >
                           取消
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() =>
-                            void approveAiPlan(plan.plan_id, plan.command_sha256)
-                          }
-                        >
-                          批准执行
-                        </button>
+                        {isExpired ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={aiStreaming}
+                            onClick={() =>
+                              void sendAiPrompt(
+                                findPromptForPlan(msgIdx, plan.title)
+                              )
+                            }
+                          >
+                            <RotateCcw size={12} />
+                            <span>重新生成</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() =>
+                              void approveAiPlan(plan.plan_id, plan.command_sha256)
+                            }
+                          >
+                            批准执行
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -489,30 +834,38 @@ export const AiSidecar: React.FC = () => {
           </div>
         )}
 
-        {aiAttachedTerminalCtx && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 6,
-              padding: '4px 8px',
-              borderRadius: 6,
-              background: 'var(--accent-soft)',
-              color: 'var(--accent)',
-              fontSize: 11,
-            }}
-          >
-            <span>
-              已附加终端上下文 ({aiAttachedTerminalCtx.split('\n').length} 行)
-            </span>
-            <button
-              type="button"
-              onClick={() => setAiAttachedTerminalCtx(null)}
-              aria-label="清除终端上下文"
-            >
-              <X size={12} />
-            </button>
+        {aiAttachedTerminalCtx !== null && (
+          <div className="ai-ctx-preview-box">
+            <div className="ai-ctx-preview-bar">
+              <span>
+                已附加终端上下文 ({aiAttachedTerminalCtx.split('\n').length} 行)
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="ai-ctx-toggle-btn"
+                  onClick={() => setCtxPreviewOpen((v) => !v)}
+                >
+                  {ctxPreviewOpen ? '收起预览' : '预览/编辑'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiAttachedTerminalCtx(null)}
+                  aria-label="清除终端上下文"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+            {ctxPreviewOpen && (
+              <textarea
+                className="ai-ctx-textarea mono"
+                rows={4}
+                value={aiAttachedTerminalCtx}
+                onChange={(e) => setAiAttachedTerminalCtx(e.target.value)}
+                aria-label="编辑附加的终端上下文"
+              />
+            )}
           </div>
         )}
 

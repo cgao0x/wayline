@@ -1,5 +1,15 @@
-import React from 'react';
-import { Copy, RefreshCw, Server, Sparkles, Terminal as TerminalIcon } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Copy,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  Server,
+  Sparkles,
+  Terminal as TerminalIcon,
+  Trash2,
+} from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { SshTerminal } from '@/components/SshTerminal';
 
@@ -7,18 +17,33 @@ export const ServersView: React.FC = () => {
   const servers = useAppStore((s) => s.servers);
   const selectedServerId = useAppStore((s) => s.selectedServerId);
   const serverSubTab = useAppStore((s) => s.serverSubTab);
-  const reloadingHostId = useAppStore((s) => s.reloadingHostId);
+  const reloadingServiceKey = useAppStore((s) => s.reloadingServiceKey);
+  const refreshingServerId = useAppStore((s) => s.refreshingServerId);
 
   const setSelectedServerId = useAppStore((s) => s.setSelectedServerId);
   const setServerSubTab = useAppStore((s) => s.setServerSubTab);
   const setAiScope = useAppStore((s) => s.setAiScope);
   const setAiOpen = useAppStore((s) => s.setAiOpen);
   const sendAiPrompt = useAppStore((s) => s.sendAiPrompt);
+  const refreshServerTelemetry = useAppStore((s) => s.refreshServerTelemetry);
   const reloadServerService = useAppStore((s) => s.reloadServerService);
+  const openModal = useAppStore((s) => s.openModal);
+  const openEditServerModal = useAppStore((s) => s.openEditServerModal);
+  const openDeleteServerModal = useAppStore((s) => s.openDeleteServerModal);
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const [mountedTerminalIds, setMountedTerminalIds] = useState<string[]>([]);
 
   const selectedServer =
     servers.find((s) => s.id === selectedServerId) ?? servers[0] ?? null;
+
+  useEffect(() => {
+    if (serverSubTab === 'shell' && selectedServer) {
+      setMountedTerminalIds((prev) =>
+        prev.includes(selectedServer.id) ? prev : [...prev, selectedServer.id]
+      );
+    }
+  }, [serverSubTab, selectedServer]);
 
   const onlineCount = servers.filter((s) => s.status !== 'offline').length;
   const avgLoad =
@@ -45,8 +70,19 @@ export const ServersView: React.FC = () => {
 
   if (!selectedServer) {
     return (
-      <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)' }}>
-        暂无已接入的云端主机，点击右上角「接入主机」添加节点。
+      <div className="empty-state-card">
+        <div className="empty-state-title">暂无已接入的云端主机</div>
+        <div className="empty-state-desc">
+          通过 SSH TOFU 公钥指纹核验接入服务器，即可查看实时遥测、管理守护进程并协同 AI 排错。
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => openModal('addServer')}
+        >
+          <Plus size={13} />
+          <span>接入云端主机</span>
+        </button>
       </div>
     );
   }
@@ -57,8 +93,8 @@ export const ServersView: React.FC = () => {
   const diskPct = Math.round(
     (selectedServer.disk_used_gb / Math.max(1, selectedServer.disk_total_gb)) * 100
   );
-  const isReloading = reloadingHostId === selectedServer.id;
-  const primaryService = selectedServer.services[0]?.name ?? 'xray-core';
+  const isRefreshing = refreshingServerId === selectedServer.id;
+  const activeTerminals = servers.filter((s) => mountedTerminalIds.includes(s.id));
 
   return (
     <>
@@ -86,76 +122,78 @@ export const ServersView: React.FC = () => {
         </div>
       </div>
 
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th style={{ width: '21%' }}>主机名</th>
-            <th style={{ width: '31%' }}>区域与规格</th>
-            <th style={{ width: '19%' }}>公网地址</th>
-            <th style={{ width: '17%' }}>CPU / 内存</th>
-            <th style={{ width: '12%' }}>状态</th>
-          </tr>
-        </thead>
-        <tbody>
-          {servers.map((s) => {
-            const isSel = s.id === selectedServer.id;
-            const srvMemPct = Math.round(
-              (s.mem_used_mb / Math.max(1, s.mem_total_mb)) * 100
-            );
-            const dotCls =
-              s.status === 'ok'
-                ? 'dot-ok'
-                : s.status === 'warn'
-                  ? 'dot-warn'
-                  : 'dot-err';
-            const statusText =
-              s.status === 'ok'
-                ? '在线'
-                : s.status === 'warn'
-                  ? '高负载'
-                  : '离线';
-            const statusColor =
-              s.status === 'ok'
-                ? 'var(--ok)'
-                : s.status === 'warn'
-                  ? 'var(--warn)'
-                  : 'var(--err)';
+      <div className="servers-table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th style={{ width: '21%' }}>主机名</th>
+              <th style={{ width: '31%' }}>区域与规格</th>
+              <th style={{ width: '19%' }}>公网地址</th>
+              <th style={{ width: '17%' }}>CPU / 内存</th>
+              <th style={{ width: '12%' }}>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            {servers.map((s) => {
+              const isSel = s.id === selectedServer.id;
+              const srvMemPct = Math.round(
+                (s.mem_used_mb / Math.max(1, s.mem_total_mb)) * 100
+              );
+              const dotCls =
+                s.status === 'ok'
+                  ? 'dot-ok'
+                  : s.status === 'warn'
+                    ? 'dot-warn'
+                    : 'dot-err';
+              const statusText =
+                s.status === 'ok'
+                  ? '在线'
+                  : s.status === 'warn'
+                    ? '高负载'
+                    : '离线';
+              const statusColor =
+                s.status === 'ok'
+                  ? 'var(--ok)'
+                  : s.status === 'warn'
+                    ? 'var(--warn)'
+                    : 'var(--err)';
 
-            return (
-              <tr
-                key={s.id}
-                className={`data-row${isSel ? ' active' : ''}`}
-                style={{ cursor: 'pointer' }}
-                onClick={() => {
-                  setSelectedServerId(s.id);
-                  setAiScope({ type: 'single', server_id: s.id });
-                }}
-              >
-                <td>
-                  <div className="row-main">
-                    <span className={`status-dot ${dotCls}`} />
-                    <span className="row-main-text">{s.name}</span>
-                  </div>
-                </td>
-                <td style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {s.region} {s.spec}
-                </td>
-                <td className="mono" style={{ fontSize: 12 }}>
-                  {s.host}
-                </td>
-                <td className="mono tabular" style={{ fontSize: 12 }}>
-                  {s.cpu_pct}% / {srvMemPct}%
-                </td>
-                <td>
-                  <span style={{ color: statusColor, fontWeight: 500 }}>
-                    {statusText}
-                  </span>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+              return (
+                <tr
+                  key={s.id}
+                  className={`data-row${isSel ? ' active' : ''}`}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => {
+                    setSelectedServerId(s.id);
+                    setAiScope({ type: 'single', server_id: s.id });
+                  }}
+                >
+                  <td>
+                    <div className="row-main">
+                      <span className={`status-dot ${dotCls}`} />
+                      <span className="row-main-text">{s.name}</span>
+                    </div>
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {s.region} {s.spec}
+                  </td>
+                  <td className="mono" style={{ fontSize: 12 }}>
+                    {s.host}
+                  </td>
+                  <td className="mono tabular" style={{ fontSize: 12 }}>
+                    {s.cpu_pct}% / {srvMemPct}%
+                  </td>
+                  <td>
+                    <span style={{ color: statusColor, fontWeight: 500 }}>
+                      {statusText}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
 
       <div className="inspector-section">
         <div className="inspector-head">
@@ -191,7 +229,7 @@ export const ServersView: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn btn-primary"
@@ -204,7 +242,7 @@ export const ServersView: React.FC = () => {
               }}
             >
               <Sparkles size={13} />
-              <span>AI 巡检此主机</span>
+              <span>AI 巡检</span>
             </button>
             <button
               type="button"
@@ -221,15 +259,29 @@ export const ServersView: React.FC = () => {
             <button
               type="button"
               className="btn btn-ghost"
-              disabled={isReloading}
-              onClick={() =>
-                void reloadServerService(selectedServer.id, primaryService)
-              }
+              disabled={isRefreshing}
+              onClick={() => void refreshServerTelemetry(selectedServer.id)}
             >
-              <span className={isReloading ? 'spin' : ''}>
+              <span className={isRefreshing ? 'spin' : ''}>
                 <RefreshCw size={13} />
               </span>
-              <span>{isReloading ? '重载中...' : '重载代理服务'}</span>
+              <span>{isRefreshing ? '刷新中...' : '刷新遥测'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => openEditServerModal(selectedServer)}
+            >
+              <Pencil size={13} />
+              <span>编辑主机</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-ghost"
+              onClick={() => openDeleteServerModal(selectedServer)}
+            >
+              <Trash2 size={13} />
+              <span>删除</span>
             </button>
           </div>
         </div>
@@ -288,7 +340,7 @@ export const ServersView: React.FC = () => {
               className={`tab-link${serverSubTab === 'services' ? ' active' : ''}`}
               onClick={() => setServerSubTab('services')}
             >
-              运行服务
+              运行服务 ({selectedServer.services.length})
             </button>
             <button
               type="button"
@@ -300,79 +352,120 @@ export const ServersView: React.FC = () => {
           </div>
           <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
             {serverSubTab === 'shell'
-              ? '交互式 @xterm/xterm PTY（Ctrl+L 清屏 / Ctrl+C 中断 / 输出可交由 AI 分析）'
-              : '点击查日志将在 AI 助手中拉取最近日志'}
+              ? '交互式 PTY 会话保活（切 Tab 不断连 · 输出可预填至 AI）'
+              : '支持按具体服务行安全重载或拉取日志'}
           </span>
         </div>
 
-        {serverSubTab === 'shell' ? (
-          <SshTerminal server={selectedServer} />
-        ) : (
+        {activeTerminals.map((srv) => {
+          const isVis = serverSubTab === 'shell' && srv.id === selectedServer.id;
+          return (
+            <div key={srv.id} style={{ display: isVis ? 'block' : 'none' }}>
+              <SshTerminal server={srv} visible={isVis} />
+            </div>
+          );
+        })}
+
+        <div style={{ display: serverSubTab === 'services' ? 'block' : 'none' }}>
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: '32%', paddingLeft: 0 }}>进程名称</th>
-                <th style={{ width: '20%' }}>监听端口</th>
-                <th style={{ width: '18%' }}>运行时长</th>
-                <th style={{ width: '16%' }}>状态</th>
-                <th style={{ width: '14%', paddingRight: 0 }}>日志</th>
+                <th style={{ width: '28%', paddingLeft: 0 }}>进程名称</th>
+                <th style={{ width: '16%' }}>监听端口</th>
+                <th style={{ width: '16%' }}>运行时长</th>
+                <th style={{ width: '14%' }}>状态</th>
+                <th style={{ width: '26%', paddingRight: 0, textAlign: 'right' }}>
+                  操作
+                </th>
               </tr>
             </thead>
             <tbody>
-              {selectedServer.services.map((svc) => {
-                const dotCls =
-                  svc.status === 'ok'
-                    ? 'dot-ok'
-                    : svc.status === 'warn'
-                      ? 'dot-warn'
-                      : 'dot-err';
-                const txtColor =
-                  svc.status === 'ok'
-                    ? 'var(--ok)'
-                    : svc.status === 'warn'
-                      ? 'var(--warn)'
-                      : 'var(--err)';
-                return (
-                  <tr key={svc.name} className="data-row">
-                    <td style={{ paddingLeft: 0 }}>
-                      <div className="row-main">
-                        <span className={`status-dot ${dotCls}`} />
-                        <span className="mono" style={{ fontSize: 12.5 }}>
-                          {svc.name}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="mono" style={{ fontSize: 12 }}>
-                      {svc.listen_port}
-                    </td>
-                    <td>{svc.uptime_label}</td>
-                    <td style={{ color: txtColor, fontWeight: 500 }}>
-                      {svc.status_text}
-                    </td>
-                    <td style={{ paddingRight: 0 }}>
-                      <button
-                        type="button"
-                        className="table-action-btn"
-                        onClick={() => {
-                          setAiScope({
-                            type: 'single',
-                            server_id: selectedServer.id,
-                          });
-                          setAiOpen(true);
-                          void sendAiPrompt(
-                            `查看 ${selectedServer.name} 上 ${svc.name} 服务最近错误与启动日志并分析异常原因。`
-                          );
-                        }}
-                      >
-                        查日志
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+              {selectedServer.services.length > 0 ? (
+                selectedServer.services.map((svc) => {
+                  const dotCls =
+                    svc.status === 'ok'
+                      ? 'dot-ok'
+                      : svc.status === 'warn'
+                        ? 'dot-warn'
+                        : 'dot-err';
+                  const txtColor =
+                    svc.status === 'ok'
+                      ? 'var(--ok)'
+                      : svc.status === 'warn'
+                        ? 'var(--warn)'
+                        : 'var(--err)';
+                  const svcReloadKey = `${selectedServer.id}:${svc.name}`;
+                  const isSvcReloading = reloadingServiceKey === svcReloadKey;
+                  return (
+                    <tr key={svc.name} className="data-row">
+                      <td style={{ paddingLeft: 0 }}>
+                        <div className="row-main">
+                          <span className={`status-dot ${dotCls}`} />
+                          <span className="mono" style={{ fontSize: 12.5 }}>
+                            {svc.name}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="mono" style={{ fontSize: 12 }}>
+                        {svc.listen_port}
+                      </td>
+                      <td>{svc.uptime_label}</td>
+                      <td style={{ color: txtColor, fontWeight: 500 }}>
+                        {svc.status_text}
+                      </td>
+                      <td style={{ paddingRight: 0, textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="table-action-btn"
+                            disabled={isSvcReloading}
+                            onClick={() =>
+                              void reloadServerService(selectedServer.id, svc.name)
+                            }
+                          >
+                            <span className={isSvcReloading ? 'spin' : ''}>
+                              <RotateCw size={11} />
+                            </span>
+                            <span>{isSvcReloading ? '重载中' : '重载'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="table-action-btn"
+                            onClick={() => {
+                              setAiScope({
+                                type: 'single',
+                                server_id: selectedServer.id,
+                              });
+                              setAiOpen(true);
+                              void sendAiPrompt(
+                                `查看 ${selectedServer.name} 上 ${svc.name} 服务最近错误与启动日志并分析异常原因。`
+                              );
+                            }}
+                          >
+                            查日志
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td
+                    colSpan={5}
+                    style={{
+                      textAlign: 'center',
+                      color: 'var(--ink-muted)',
+                      padding: '20px 12px',
+                    }}
+                  >
+                    当前主机未检测到受管 systemd / Docker 服务，可点击「刷新遥测」或打开 SSH 终端排查。
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
-        )}
+        </div>
       </div>
     </>
   );

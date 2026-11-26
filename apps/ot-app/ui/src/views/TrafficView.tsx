@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import * as Switch from '@radix-ui/react-switch';
-import { Check, ChevronDown, Pause, Play, Search } from 'lucide-react';
+import { Check, ChevronDown, Pause, Play, Plus, Search, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import type { DiagStepEvent, TrafficPolicy } from '@/types/ipc';
 
@@ -146,10 +146,19 @@ export const TrafficView: React.FC = () => {
     (s) => s.overrideConnectionPolicy
   );
   const toggleRule = useAppStore((s) => s.toggleRule);
+  const addTrafficRule = useAppStore((s) => s.addTrafficRule);
+
+  const [addRuleOpen, setAddRuleOpen] = useState(false);
+  const [ruleName, setRuleName] = useState('');
+  const [ruleMatchExpr, setRuleMatchExpr] = useState('');
+  const [rulePolicy, setRulePolicy] = useState<TrafficPolicy>('proxy');
+  const [ruleDesc, setRuleDesc] = useState('');
+  const [addingRule, setAddingRule] = useState(false);
 
   const connected = network?.connected ?? false;
   const tunEnabled = network?.tun_enabled ?? true;
   const connections = trafficFrame?.connections ?? [];
+  const activeConnCount = trafficFrame?.active_conn_count ?? 0;
 
   const downMbps =
     trafficFrame !== null
@@ -181,6 +190,29 @@ export const TrafficView: React.FC = () => {
     { id: 'reject', label: '拦截' },
   ];
 
+  const handleAddRuleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ruleName.trim() || !ruleMatchExpr.trim() || addingRule) return;
+    setAddingRule(true);
+    try {
+      await addTrafficRule({
+        name: ruleName.trim(),
+        description: ruleDesc.trim(),
+        match_expr: ruleMatchExpr.trim(),
+        policy: rulePolicy,
+      });
+      setRuleName('');
+      setRuleMatchExpr('');
+      setRuleDesc('');
+      setRulePolicy('proxy');
+      setAddRuleOpen(false);
+    } catch {
+      // toast handled by store
+    } finally {
+      setAddingRule(false);
+    }
+  };
+
   return (
     <>
       <div className="telemetry-grid">
@@ -198,9 +230,7 @@ export const TrafficView: React.FC = () => {
         </div>
         <div className="metric-cell">
           <div className="metric-label">活跃连接</div>
-          <div className="metric-value mono tabular">
-            {trafficFrame?.active_conn_count ?? 0}
-          </div>
+          <div className="metric-value mono tabular">{activeConnCount}</div>
         </div>
         <div className="metric-cell">
           <div className="metric-label">今日拦截</div>
@@ -291,7 +321,7 @@ export const TrafficView: React.FC = () => {
             className={`tab-link${trafficTab === 'connections' ? ' active' : ''}`}
             onClick={() => setTrafficTab('connections')}
           >
-            实时连接 ({connections.length})
+            实时连接 ({connections.length} 条 · {activeConnCount} 活跃)
           </button>
           <button
             type="button"
@@ -301,9 +331,21 @@ export const TrafficView: React.FC = () => {
             分流规则 ({rules.length})
           </button>
         </div>
-        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          支持实时覆写单应用出口策略
-        </span>
+        {trafficTab === 'rules' ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ height: 26, fontSize: 11.5 }}
+            onClick={() => setAddRuleOpen((v) => !v)}
+          >
+            {addRuleOpen ? <X size={12} /> : <Plus size={12} />}
+            <span>{addRuleOpen ? '收起表单' : '添加规则'}</span>
+          </button>
+        ) : (
+          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            支持实时覆写单应用出口策略
+          </span>
+        )}
       </div>
 
       {trafficTab === 'connections' ? (
@@ -469,10 +511,108 @@ export const TrafficView: React.FC = () => {
         </>
       ) : (
         <div className="rule-list">
+          {addRuleOpen && (
+            <form className="add-rule-form" onSubmit={handleAddRuleSubmit}>
+              <div className="add-rule-grid">
+                <div>
+                  <label className="field-label" htmlFor="newRuleName">
+                    规则名称
+                  </label>
+                  <input
+                    id="newRuleName"
+                    className="field-input"
+                    value={ruleName}
+                    onChange={(e) => setRuleName(e.target.value)}
+                    placeholder="例如：Anthropic API 代理"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="newRuleMatch">
+                    匹配表达式 (Mihomo Rule)
+                  </label>
+                  <input
+                    id="newRuleMatch"
+                    className="field-input mono"
+                    value={ruleMatchExpr}
+                    onChange={(e) => setRuleMatchExpr(e.target.value)}
+                    placeholder="DOMAIN-SUFFIX,anthropic.com 或 IP-CIDR,1.1.1.0/24"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="field-label">策略动作</label>
+                  <Select.Root
+                    value={rulePolicy}
+                    onValueChange={(v) => setRulePolicy(v as TrafficPolicy)}
+                  >
+                    <Select.Trigger className="radix-select-trigger field-trigger">
+                      <Select.Value />
+                      <Select.Icon>
+                        <ChevronDown size={12} />
+                      </Select.Icon>
+                    </Select.Trigger>
+                    <Select.Portal>
+                      <Select.Content
+                        className="radix-select-content"
+                        position="popper"
+                        sideOffset={4}
+                      >
+                        <Select.Viewport className="radix-select-viewport">
+                          {(['proxy', 'direct', 'reject'] as const).map((pol) => (
+                            <Select.Item
+                              key={pol}
+                              value={pol}
+                              className="radix-select-item"
+                            >
+                              <Select.ItemText>{policyLabel(pol)}</Select.ItemText>
+                              <Select.ItemIndicator className="radix-select-item-indicator">
+                                <Check size={12} />
+                              </Select.ItemIndicator>
+                            </Select.Item>
+                          ))}
+                        </Select.Viewport>
+                      </Select.Content>
+                    </Select.Portal>
+                  </Select.Root>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  className="field-input"
+                  value={ruleDesc}
+                  onChange={(e) => setRuleDesc(e.target.value)}
+                  placeholder="可选备注说明（例如：开发机指定走日本住宅出口）"
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={addingRule}
+                >
+                  {addingRule ? '写入中...' : '保存规则'}
+                </button>
+              </div>
+            </form>
+          )}
+
           {rules.map((r) => (
             <div key={r.id} className="rule-row">
               <div>
-                <div className="rule-name">{r.name}</div>
+                <div className="rule-name">
+                  <span>{r.name}</span>
+                  <span
+                    className={`policy-badge ${
+                      r.policy === 'reject'
+                        ? 'pol-block'
+                        : r.policy === 'direct'
+                          ? 'pol-direct'
+                          : 'pol-proxy'
+                    }`}
+                    style={{ marginLeft: 8 }}
+                  >
+                    {policyLabel(r.policy)}
+                  </span>
+                </div>
                 <div className="rule-desc">
                   {r.description}{' '}
                   <span className="mono" style={{ fontSize: 11 }}>

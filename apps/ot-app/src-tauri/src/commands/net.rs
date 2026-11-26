@@ -10,8 +10,10 @@ use ot_core::models::{
     SubscriptionRecord,
 };
 use ot_core::{AppError, AppResult, BusEvent};
-use ot_net::compiler::{compile_runtime_yaml, mask_subscription_url, parse_subscription_payload};
 use ot_net::benchmark_routes_concurrent;
+use ot_net::compiler::{
+    mask_subscription_url, parse_subscription_payload, resolve_route_proxy_names,
+};
 
 use crate::state::AppState;
 
@@ -28,36 +30,7 @@ pub async fn net_set_connected(
     connected: bool,
 ) -> AppResult<NetworkSnapshot> {
     if connected {
-        let settings = state.db.get_settings()?;
-        let routes = state.db.list_routes_with_ir()?;
-        if routes.is_empty() {
-            return Err(AppError::ValidationError {
-                field: "routes".to_string(),
-                reason: "当前没有可用代理节点，请先在「路线」页面导入订阅或粘贴节点链接".to_string(),
-            });
-        }
-        let rules = state.db.list_rules()?;
-        let controller_addr = state.local_controller_addr();
-
-        let compiled = compile_runtime_yaml(
-            &routes,
-            &rules,
-            settings.routing_mode,
-            settings.active_route_id.as_deref(),
-            settings.tun_mode,
-            &controller_addr,
-            None,
-        )?;
-
-        state
-            .start_local_mihomo(
-                &compiled.yaml,
-                &compiled.controller_addr,
-                &compiled.controller_secret,
-                !settings.tun_mode,
-                7897,
-            )
-            .await?;
+        state.connect_active_mihomo().await?;
     } else {
         state.stop_local_mihomo().await;
     }
@@ -82,13 +55,21 @@ pub async fn net_select_route(
     })?;
 
     if state.connected.load(Ordering::SeqCst) {
+        let all_routes = state.db.list_routes_with_ir()?;
+        let name_map = resolve_route_proxy_names(&all_routes);
+        let fallback_name = if route.has_cf_fallback {
+            format!("{} (Tunnel 双路)", route.short_name)
+        } else {
+            route.name.clone()
+        };
+        let target_name = name_map
+            .get(&route.id)
+            .cloned()
+            .unwrap_or(fallback_name);
+
         if let Some(client) = state.mihomo.read().await.as_ref() {
-            let target_name = if route.has_cf_fallback {
-                format!("{} (Tunnel 双路)", route.short_name)
-            } else {
-                route.name.clone()
-            };
             client.select_proxy("PROXY", &target_name).await?;
+            client.select_proxy("AI-SERVICES", &target_name).await?;
         }
     }
 
@@ -105,27 +86,13 @@ pub async fn net_set_routing_mode(
     state: State<'_, AppState>,
     mode: RoutingMode,
 ) -> AppResult<NetworkSnapshot> {
-    let settings = state.db.update_settings(SettingsPatch {
+    state.db.update_settings(SettingsPatch {
         routing_mode: Some(mode),
         ..Default::default()
     })?;
 
     if state.connected.load(Ordering::SeqCst) {
-        let routes = state.db.list_routes_with_ir()?;
-        let rules = state.db.list_rules()?;
-        let compiled = compile_runtime_yaml(
-            &routes,
-            &rules,
-            settings.routing_mode,
-            settings.active_route_id.as_deref(),
-            settings.tun_mode,
-            &state.local_controller_addr(),
-            None,
-        )?;
-        let _ = state.update_runtime_config_file(&compiled.yaml);
-        if let Some(client) = state.mihomo.read().await.as_ref() {
-            client.reload_config(&compiled.yaml).await?;
-        }
+        state.reload_active_mihomo_config().await?;
     }
 
     let snap = state.build_network_snapshot()?;
@@ -203,6 +170,10 @@ pub async fn net_import_subscription(
         state.db.upsert_route(r)?;
     }
 
+    if state.connected.load(Ordering::SeqCst) {
+        let _ = state.reload_active_mihomo_config().await;
+    }
+
     let snap = state.build_network_snapshot()?;
     state
         .event_bus
@@ -235,8 +206,21 @@ pub async fn net_refresh_subscription(
     sub_rec.info.updated_at = Utc::now().timestamp();
 
     state.db.upsert_subscription(&sub_rec)?;
-    for r in &records {
-        state.db.upsert_route(r)?;
+    state.db.replace_subscription_routes(&sub_id, &records)?;
+
+    let settings = state.db.get_settings()?;
+    let remaining_routes = state.db.list_routes()?;
+    if let Some(active_id) = settings.active_route_id.as_deref() {
+        if !remaining_routes.iter().any(|r| r.id == active_id) {
+            state.db.update_settings(SettingsPatch {
+                active_route_id: Some(remaining_routes.first().map(|r| r.id.clone())),
+                ..Default::default()
+            })?;
+        }
+    }
+
+    if state.connected.load(Ordering::SeqCst) {
+        let _ = state.reload_active_mihomo_config().await;
     }
 
     let snap = state.build_network_snapshot()?;
@@ -254,6 +238,21 @@ pub async fn net_delete_subscription(
 ) -> AppResult<NetworkSnapshot> {
     state.db.delete_subscription(&sub_id)?;
     let _ = state.secrets.delete_secret(SecretKind::SubUrl, &sub_id);
+
+    let settings = state.db.get_settings()?;
+    let remaining_routes = state.db.list_routes()?;
+    if let Some(active_id) = settings.active_route_id.as_deref() {
+        if !remaining_routes.iter().any(|r| r.id == active_id) {
+            state.db.update_settings(SettingsPatch {
+                active_route_id: Some(remaining_routes.first().map(|r| r.id.clone())),
+                ..Default::default()
+            })?;
+        }
+    }
+
+    if state.connected.load(Ordering::SeqCst) {
+        let _ = state.reload_active_mihomo_config().await;
+    }
 
     let snap = state.build_network_snapshot()?;
     state

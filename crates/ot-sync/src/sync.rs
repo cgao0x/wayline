@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use ot_core::{
     models::{
-        AppSettingsDto, RouteRecord, SettingsPatch, SubscriptionRecord, SyncDeviceDto,
-        SyncStatusDto, SyncTombstone, TrafficRuleDto,
+        AppSettingsDto, RouteRecord, ServerRecord, SettingsPatch, SubscriptionRecord,
+        SyncDeviceDto, SyncStatusDto, SyncTombstone, TrafficRuleDto,
     },
     AppResult, Database,
 };
@@ -29,6 +29,8 @@ pub struct SyncSnapshot {
     pub subscriptions: Vec<SubscriptionRecord>,
     pub routes: Vec<RouteRecord>,
     pub rules: Vec<TrafficRuleDto>,
+    #[serde(default)]
+    pub servers: Vec<ServerRecord>,
     pub tombstones: Vec<SyncTombstone>,
 }
 
@@ -52,6 +54,7 @@ impl SyncManager {
         }
         let routes = db.list_routes_with_ir()?;
         let rules = db.list_rules()?;
+        let servers = db.list_server_records()?;
         let tombstones = db.list_tombstones()?;
 
         Ok(SyncSnapshot {
@@ -63,6 +66,7 @@ impl SyncManager {
             subscriptions: sub_records,
             routes,
             rules,
+            servers,
             tombstones,
         })
     }
@@ -127,6 +131,15 @@ impl SyncManager {
                 }
             }
         }
+        for srv in db.list_server_records()? {
+            if let Some(&del_ts) =
+                merged_tombstones.get(&("server".to_string(), srv.overview.id.clone()))
+            {
+                if del_ts >= srv.updated_at {
+                    let _ = db.delete_server(&srv.overview.id);
+                }
+            }
+        }
 
         let mut applied_count: u32 = 0;
 
@@ -166,6 +179,16 @@ impl SyncManager {
             applied_count += 1;
         }
 
+        // Apply remote server metadata if not tombstoned (never carries plaintext secrets).
+        for srv in &remote.servers {
+            let tomb = merged_tombstones.get(&("server".to_string(), srv.overview.id.clone()));
+            if tomb.is_some_and(|&d| d >= srv.updated_at) {
+                continue;
+            }
+            db.upsert_server_metadata(srv)?;
+            applied_count += 1;
+        }
+
         // Apply newer settings (Last-Write-Wins on updated_at).
         let local_settings = db.get_settings()?;
         if remote.settings.updated_at > local_settings.updated_at {
@@ -178,6 +201,7 @@ impl SyncManager {
                 readonly_auto: Some(remote.settings.readonly_auto),
                 tun_mode: Some(remote.settings.tun_mode),
                 auto_failover: Some(remote.settings.auto_failover),
+                keepalive_on_exit: Some(remote.settings.keepalive_on_exit),
                 auto_launch: Some(remote.settings.auto_launch),
                 sidecar_width: Some(remote.settings.sidecar_width),
                 sync_endpoint: Some(remote.settings.sync_endpoint.clone()),
@@ -279,5 +303,66 @@ mod tests {
         assert!(!subs.iter().any(|s| s.id == "sub2"));
         let routes = local_db.list_routes().unwrap();
         assert!(!routes.iter().any(|r| r.id == "r-de-fra"));
+    }
+
+    #[test]
+    fn server_metadata_sync_and_tombstone_work() {
+        use ot_core::models::{ServerOverview, SshAuthMethod};
+
+        let local_db = Database::open_in_memory().unwrap();
+        let remote_db = Database::open_in_memory().unwrap();
+
+        let salt = [9u8; SALT_LEN];
+        let key = derive_key_argon2id(b"server-sync-test", &salt).unwrap();
+
+        let srv1 = ServerOverview {
+            id: "srv-1".to_string(),
+            name: "Edge-1".to_string(),
+            region: "JP".to_string(),
+            spec: "2C4G".to_string(),
+            host: "203.0.113.10".to_string(),
+            port: 22,
+            username: "root".to_string(),
+            os_name: "Ubuntu 24.04".to_string(),
+            cpu_pct: 10.0,
+            mem_used_mb: 1024,
+            mem_total_mb: 4096,
+            disk_used_gb: 20,
+            disk_total_gb: 80,
+            load_1m: 0.1,
+            uptime_days: 5,
+            status: "online".to_string(),
+            services: vec![],
+        };
+        let srv2 = ServerOverview {
+            id: "srv-2".to_string(),
+            name: "Edge-2".to_string(),
+            host: "203.0.113.20".to_string(),
+            ..srv1.clone()
+        };
+
+        remote_db
+            .insert_server(&srv1, &SshAuthMethod::SshAgent)
+            .unwrap();
+        remote_db
+            .insert_server(&srv2, &SshAuthMethod::SshAgent)
+            .unwrap();
+        local_db
+            .insert_server(&srv2, &SshAuthMethod::SshAgent)
+            .unwrap();
+
+        let future_ts = Utc::now().timestamp() + 60;
+        local_db.delete_server("srv-2").unwrap();
+        local_db
+            .record_tombstone("server", "srv-2", future_ts)
+            .unwrap();
+
+        let env = SyncManager::export_encrypted_snapshot(&remote_db, &key, &salt, "dev-remote", 3)
+            .unwrap();
+        SyncManager::apply_remote_snapshot(&local_db, &key, &env).unwrap();
+
+        let local_servers = local_db.list_servers().unwrap();
+        assert!(local_servers.iter().any(|s| s.id == "srv-1"));
+        assert!(!local_servers.iter().any(|s| s.id == "srv-2"));
     }
 }

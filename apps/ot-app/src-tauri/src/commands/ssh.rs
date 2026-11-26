@@ -111,22 +111,35 @@ pub async fn ssh_add_server(
         SshAuthMethod::SshAgent => SshAuthMethod::SshAgent,
     };
 
-    SshPool::record_trusted_fingerprint(
-        &state.db,
-        host.trim(),
-        port,
-        algo,
-        raw_fp,
-    )?;
+    let clean_host = host.trim();
+    let clean_user = username.trim();
+    let prior_known = state
+        .db
+        .list_known_hosts_for_endpoint(clean_host, port)?;
+    let has_exact_prior = prior_known
+        .iter()
+        .any(|e| e.algorithm == algo && e.sha256_fingerprint == raw_fp);
+
+    // If user explicitly trusted a new key/algorithm for an endpoint that previously had
+    // a different entry, temporarily clear mismatched entries (restoring them on failure)
+    // so the handshake validates the newly trusted key cleanly.
+    if !has_exact_prior {
+        for old in &prior_known {
+            let _ = state
+                .db
+                .delete_known_host(clean_host, port, &old.algorithm);
+        }
+        SshPool::record_trusted_fingerprint(&state.db, clean_host, port, algo, raw_fp)?;
+    }
 
     let overview = ServerOverview {
         id: server_id.clone(),
         name: name.trim().to_string(),
         region: region.trim().to_string(),
         spec: spec.trim().to_string(),
-        host: host.trim().to_string(),
+        host: clean_host.to_string(),
         port,
-        username: username.trim().to_string(),
+        username: clean_user.to_string(),
         os_name: "Linux".to_string(),
         cpu_pct: 0.0,
         mem_used_mb: 0,
@@ -157,6 +170,12 @@ pub async fn ssh_add_server(
                     .secrets
                     .delete_secret(ot_core::models::SecretKind::SshKey, key_ref);
             }
+            if !has_exact_prior {
+                let _ = state.db.delete_known_host(clean_host, port, algo);
+                for old in &prior_known {
+                    let _ = state.db.upsert_known_host(old);
+                }
+            }
             return Err(err);
         }
     };
@@ -165,6 +184,75 @@ pub async fn ssh_add_server(
         .event_bus
         .publish(BusEvent::ServerUpdated(refreshed.clone()));
     Ok(refreshed)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command(rename_all = "snake_case")]
+#[specta::specta]
+pub async fn ssh_update_server(
+    state: State<'_, AppState>,
+    server_id: String,
+    name: String,
+    region: String,
+    spec: String,
+    host: String,
+    port: u16,
+    username: String,
+) -> AppResult<ServerOverview> {
+    let clean_name = name.trim();
+    let clean_region = region.trim();
+    let clean_spec = spec.trim();
+    let clean_host = host.trim();
+    let clean_user = username.trim();
+    if clean_name.is_empty() || clean_host.is_empty() || clean_user.is_empty() || port == 0 {
+        return Err(AppError::ValidationError {
+            field: "host".to_string(),
+            reason: "name, host, port, and username are required".to_string(),
+        });
+    }
+
+    let prev = state.db.get_server(&server_id)?;
+    let endpoint_changed =
+        prev.host != clean_host || prev.port != port || prev.username != clean_user;
+
+    // Preserves original auth_method & key_ref_id in SQLite/Keyring.
+    let updated = state.db.update_server_info(
+        &server_id,
+        clean_name,
+        clean_region,
+        clean_spec,
+        clean_host,
+        port,
+        clean_user,
+    )?;
+
+    let final_overview = if endpoint_changed {
+        state.ssh_pool.disconnect_server(&server_id).await;
+        match refresh_server_telemetry(&state.ssh_pool, &state.db, &state.secrets, &server_id).await
+        {
+            Ok(refreshed) => refreshed,
+            Err(err @ AppError::SshHostKeyMismatch { .. }) => {
+                let _ = state.db.update_server_info(
+                    &server_id,
+                    &prev.name,
+                    &prev.region,
+                    &prev.spec,
+                    &prev.host,
+                    prev.port,
+                    &prev.username,
+                );
+                return Err(err);
+            }
+            Err(_) => updated,
+        }
+    } else {
+        updated
+    };
+
+    state
+        .event_bus
+        .publish(BusEvent::ServerUpdated(final_overview.clone()));
+    Ok(final_overview)
 }
 
 #[tauri::command]

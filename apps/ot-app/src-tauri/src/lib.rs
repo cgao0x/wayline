@@ -2,7 +2,10 @@ pub mod commands;
 pub mod state;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
+#[cfg(debug_assertions)]
 use specta_typescript::Typescript;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -30,10 +33,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::traffic::traffic_override_policy,
         commands::traffic::traffic_list_rules,
         commands::traffic::traffic_toggle_rule,
+        commands::traffic::traffic_add_rule,
         commands::traffic::traffic_run_diagnostics,
         commands::ssh::ssh_list_servers,
         commands::ssh::ssh_verify_host_key,
         commands::ssh::ssh_add_server,
+        commands::ssh::ssh_update_server,
         commands::ssh::ssh_remove_server,
         commands::ssh::ssh_refresh_telemetry,
         commands::ssh::ssh_reload_service,
@@ -78,9 +83,14 @@ pub fn run() {
         }
     }
 
+    let quit_requested = Arc::new(AtomicBool::new(false));
+    let quit_setup = quit_requested.clone();
+    let quit_window = quit_requested.clone();
+    let quit_exit = quit_requested;
+
     tauri::Builder::default()
         .invoke_handler(builder.invoke_handler())
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = app
                 .path()
                 .app_data_dir()
@@ -89,6 +99,15 @@ pub fn run() {
 
             let app_state = AppState::initialize(db_path)
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+
+            let settings = app_state
+                .db
+                .get_settings()
+                .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            app_state
+                .heartbeat_ctrl
+                .set_keepalive_on_exit(settings.keepalive_on_exit);
+            let _ = app_state.db.expire_stale_pending_plans(i64::MAX);
 
             // Start 2000ms daemon heartbeat inside Tauri's async runtime.
             let hb_daemon = app_state.daemon.clone();
@@ -148,41 +167,87 @@ pub fn run() {
                 }
             });
 
-            setup_system_tray(app)?;
+            setup_system_tray(app, quit_setup)?;
+            let auto_connect = settings.auto_launch
+                && !app_state
+                    .db
+                    .list_routes()
+                    .unwrap_or_default()
+                    .is_empty();
             app.manage(app_state);
+
+            if auto_connect {
+                let auto_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = commands::net::net_set_connected(
+                        auto_handle.state::<AppState>(),
+                        true,
+                    )
+                    .await
+                    {
+                        tracing::warn!("启动自动连接代理失败: {err}");
+                    }
+                });
+            }
+
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.set_focus();
             }
             Ok(())
         })
-        .on_window_event(|win, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                if let Some(state) = win.app_handle().try_state::<AppState>() {
-                    let st = state.inner().clone();
-                    tauri::async_runtime::block_on(async move {
-                        st.stop_local_mihomo().await;
-                    });
+        .on_window_event(move |win, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let is_quitting = quit_window.load(Ordering::SeqCst);
+                let keepalive = win
+                    .app_handle()
+                    .try_state::<AppState>()
+                    .map(|s| s.heartbeat_ctrl.keepalive_on_exit())
+                    .unwrap_or(false);
+                if keepalive && !is_quitting {
+                    let _ = win.hide();
+                    api.prevent_close();
                 }
             }
+            tauri::WindowEvent::Destroyed => {
+                if let Some(state) = win.app_handle().try_state::<AppState>() {
+                    let is_quitting = quit_window.load(Ordering::SeqCst);
+                    let keepalive = state.heartbeat_ctrl.keepalive_on_exit();
+                    if is_quitting || !keepalive {
+                        state.heartbeat_ctrl.stop();
+                        let st = state.inner().clone();
+                        tauri::async_runtime::block_on(async move {
+                            st.stop_local_mihomo().await;
+                            let _ = st.daemon.core_stop(true).await;
+                        });
+                    }
+                }
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building OpenTruth Tauri application")
-        .run(|app, event| {
+        .run(move |app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
-                    let st = state.inner().clone();
-                    tauri::async_runtime::block_on(async move {
-                        st.stop_local_mihomo().await;
-                    });
+                    let is_quitting = quit_exit.load(Ordering::SeqCst);
+                    let keepalive = state.heartbeat_ctrl.keepalive_on_exit();
+                    if is_quitting || !keepalive {
+                        state.heartbeat_ctrl.stop();
+                        let st = state.inner().clone();
+                        tauri::async_runtime::block_on(async move {
+                            st.stop_local_mihomo().await;
+                            let _ = st.daemon.core_stop(true).await;
+                        });
+                    }
                 }
             }
         });
 }
 
-fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
+fn setup_system_tray(app: &tauri::App, quit_requested: Arc<AtomicBool>) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "tray_show", "打开 OpenTruth 主窗口", true, None::<&str>)?;
-    let toggle_item = MenuItem::with_id(app, "tray_toggle_tun", "断开保护连接", true, None::<&str>)?;
+    let toggle_item = MenuItem::with_id(app, "tray_toggle_tun", "切换保护连接", true, None::<&str>)?;
     let restore_item = MenuItem::with_id(app, "tray_restore_net", "应急恢复系统网络", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "退出 OpenTruth", true, None::<&str>)?;
 
@@ -195,7 +260,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         tray_builder = tray_builder.icon(icon);
     }
     let _tray = tray_builder
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray_show" => {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
@@ -204,14 +269,16 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "tray_toggle_tun" => {
                 if let Some(state) = app.try_state::<AppState>() {
-                    let st = state.inner().clone();
+                    let currently_connected = state.connected.load(Ordering::SeqCst);
+                    let app_handle = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if st.connected.load(std::sync::atomic::Ordering::SeqCst) {
-                            st.stop_local_mihomo().await;
-                            if let Ok(snap) = st.build_network_snapshot() {
-                                st.event_bus
-                                    .publish(BusEvent::NetworkSnapshotChanged(snap));
-                            }
+                        if let Err(err) = commands::net::net_set_connected(
+                            app_handle.state::<AppState>(),
+                            !currently_connected,
+                        )
+                        .await
+                        {
+                            tracing::warn!("托盘切换保护连接失败: {err}");
                         }
                     });
                 }
@@ -231,11 +298,13 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "tray_quit" => {
+                quit_requested.store(true, Ordering::SeqCst);
                 if let Some(state) = app.try_state::<AppState>() {
                     state.heartbeat_ctrl.stop();
                     let st = state.inner().clone();
                     tauri::async_runtime::block_on(async move {
                         st.stop_local_mihomo().await;
+                        let _ = st.daemon.core_stop(true).await;
                     });
                 }
                 app.exit(0);

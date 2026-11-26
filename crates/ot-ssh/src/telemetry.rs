@@ -7,10 +7,12 @@ use crate::pool::SshPool;
 /// Single read-only script executed over SSH to gather OS telemetry in one round-trip.
 pub const TELEMETRY_READONLY_SCRIPT: &str = concat!(
     "cat /proc/loadavg 2>/dev/null || uptime; ",
+    "echo '===CPU==='; ",
+    "head -n 1 /proc/stat 2>/dev/null; sleep 0.25; head -n 1 /proc/stat 2>/dev/null; ",
     "echo '===MEM==='; ",
     "cat /proc/meminfo 2>/dev/null; ",
     "echo '===DISK==='; ",
-    "df -B1 / 2>/dev/null | tail -n 1; ",
+    "(df -PB1 / 2>/dev/null || df -B1 / 2>/dev/null) | tail -n 1; ",
     "echo '===UPTIME==='; ",
     "cat /proc/uptime 2>/dev/null; ",
     "echo '===SYSTEMCTL==='; ",
@@ -38,7 +40,7 @@ pub async fn refresh_server_telemetry(
     Ok(updated)
 }
 
-/// Safely reload a managed systemd service (strictly validated name) and refresh telemetry.
+/// Safely reload a managed service (probing systemd/OpenRC/SysVinit/Docker) and refresh telemetry.
 pub async fn reload_service_and_refresh(
     pool: &SshPool,
     db: &Database,
@@ -52,9 +54,55 @@ pub async fn reload_service_and_refresh(
             reason: "service name contains disallowed characters".to_string(),
         });
     }
-    let cmd = format!("systemctl reload-or-restart {service_name}");
-    let _ = pool.exec_command(db, secrets, server_id, &cmd).await?;
+    let existing = db.get_server(server_id)?;
+    let is_container = existing
+        .services
+        .iter()
+        .any(|s| s.name == service_name && s.listen_port == "container");
+    let cmd = build_reload_service_command(service_name, is_container);
+    let out = pool.exec_command(db, secrets, server_id, &cmd).await?;
+    if out.exit_code != 0 {
+        let detail = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else if !out.stdout.trim().is_empty() {
+            out.stdout.trim().to_string()
+        } else {
+            "remote service reload command returned non-zero exit status".to_string()
+        };
+        return Err(ot_core::AppError::SshError {
+            message: format!(
+                "重载服务 {service_name} 失败 (exit {}): {detail}",
+                out.exit_code
+            ),
+        });
+    }
     refresh_server_telemetry(pool, db, secrets, server_id).await
+}
+
+/// Build a safe service reload command probing `systemctl`, `rc-service`, `service`, and `docker`.
+pub fn build_reload_service_command(service_name: &str, is_container: bool) -> String {
+    if is_container {
+        return format!("docker restart {service_name}");
+    }
+    format!(
+        "if command -v systemctl >/dev/null 2>&1 && systemctl cat {svc} >/dev/null 2>&1; then \
+            systemctl reload-or-restart {svc}; \
+         elif command -v rc-service >/dev/null 2>&1; then \
+            rc-service {svc} reload 2>/dev/null || rc-service {svc} restart; \
+         elif command -v service >/dev/null 2>&1 && [ -e /etc/init.d/{svc} ]; then \
+            service {svc} reload 2>/dev/null || service {svc} restart; \
+         elif command -v docker >/dev/null 2>&1 && docker inspect {svc} >/dev/null 2>&1; then \
+            docker restart {svc}; \
+         elif command -v systemctl >/dev/null 2>&1; then \
+            systemctl reload-or-restart {svc}; \
+         elif command -v service >/dev/null 2>&1; then \
+            service {svc} reload 2>/dev/null || service {svc} restart; \
+         else \
+            echo \"no supported service manager (systemctl/rc-service/service/docker) found for {svc}\" >&2; \
+            exit 127; \
+         fi",
+        svc = service_name
+    )
 }
 
 fn is_valid_service_name(name: &str) -> bool {
@@ -65,12 +113,22 @@ fn is_valid_service_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// Parse `/proc/loadavg`, `/proc/meminfo`, `df -B1 /`, `/proc/uptime`, `systemctl`,
-/// and `docker ps` into an updated `ServerOverview`.
+/// Parse `/proc/loadavg`, two `/proc/stat` samples, `/proc/meminfo`, `df -PB1 /`,
+/// `/proc/uptime`, `systemctl`, and `docker ps` into an updated `ServerOverview`.
 pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> ServerOverview {
     let mut updated = existing.clone();
 
-    let load_section = section_between(raw_stdout, None, Some("===MEM==="));
+    let has_cpu_marker = raw_stdout.contains("===CPU===");
+    let load_section = section_between(
+        raw_stdout,
+        None,
+        Some(if has_cpu_marker { "===CPU===" } else { "===MEM===" }),
+    );
+    let cpu_section = if has_cpu_marker {
+        section_between(raw_stdout, Some("===CPU==="), Some("===MEM==="))
+    } else {
+        ""
+    };
     let mem_section = section_between(raw_stdout, Some("===MEM==="), Some("===DISK==="));
     let disk_section = section_between(raw_stdout, Some("===DISK==="), Some("===UPTIME==="));
     let uptime_section = section_between(raw_stdout, Some("===UPTIME==="), Some("===SYSTEMCTL==="));
@@ -84,10 +142,14 @@ pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> Se
         .and_then(|s| s.parse::<f32>().ok())
     {
         updated.load_1m = load_1m;
-        updated.cpu_pct = (load_1m * 100.0).clamp(1.0, 99.0);
     }
 
-    // 2. /proc/meminfo -> MemTotal / MemAvailable (kB)
+    // 2. Two /proc/stat `cpu ...` samples -> real CPU utilization (%)
+    if let Some(cpu_pct) = compute_proc_stat_cpu_pct(cpu_section) {
+        updated.cpu_pct = cpu_pct;
+    }
+
+    // 3. /proc/meminfo -> MemTotal / MemAvailable (kB)
     let mut mem_total_kb: Option<u64> = None;
     let mut mem_avail_kb: Option<u64> = None;
     for line in mem_section.lines() {
@@ -110,7 +172,7 @@ pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> Se
         updated.mem_used_mb = used_mb;
     }
 
-    // 3. df -B1 / -> `Filesystem 1B-blocks Used Available Use% Mounted`
+    // 4. df -PB1 / -> `Filesystem 1B-blocks Used Available Capacity Mounted`
     let df_cols: Vec<&str> = disk_section.split_whitespace().collect();
     if df_cols.len() >= 4 {
         if let (Ok(total_b), Ok(used_b)) = (df_cols[1].parse::<u64>(), df_cols[2].parse::<u64>()) {
@@ -120,7 +182,7 @@ pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> Se
         }
     }
 
-    // 4. /proc/uptime -> `<seconds> <idle_seconds>`
+    // 5. /proc/uptime -> `<seconds> <idle_seconds>`
     if let Some(secs) = uptime_section
         .split_whitespace()
         .next()
@@ -129,7 +191,7 @@ pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> Se
         updated.uptime_days = (secs / 86_400.0).floor() as u32;
     }
 
-    // 5. systemctl + docker ps -> ManagedServiceStatus list
+    // 6. systemctl + docker ps -> ManagedServiceStatus list (always replace so 0 services clears stale cache)
     let mut services = Vec::new();
     for line in sysctl_section.lines() {
         let trimmed = line.trim();
@@ -158,9 +220,7 @@ pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> Se
             });
         }
     }
-    if !services.is_empty() {
-        updated.services = services;
-    }
+    updated.services = services;
 
     let mem_ratio = if updated.mem_total_mb > 0 {
         (updated.mem_used_mb as f32 / updated.mem_total_mb as f32) * 100.0
@@ -174,6 +234,40 @@ pub fn parse_telemetry_output(existing: &ServerOverview, raw_stdout: &str) -> Se
     };
 
     updated
+}
+
+/// Parse two `/proc/stat` `cpu ...` lines and compute `(busy_delta / total_delta) * 100.0`.
+fn compute_proc_stat_cpu_pct(cpu_section: &str) -> Option<f32> {
+    let mut samples = cpu_section.lines().filter_map(parse_proc_stat_cpu_sample);
+    let (total1, idle1) = samples.next()?;
+    let (total2, idle2) = samples.next()?;
+    let total_delta = total2.saturating_sub(total1);
+    if total_delta == 0 {
+        return Some(0.0);
+    }
+    let idle_delta = idle2.saturating_sub(idle1);
+    let busy_delta = total_delta.saturating_sub(idle_delta);
+    let pct = (busy_delta as f64 / total_delta as f64) * 100.0;
+    let rounded = (pct * 10.0).round() / 10.0;
+    Some(rounded.clamp(0.0, 100.0) as f32)
+}
+
+fn parse_proc_stat_cpu_sample(line: &str) -> Option<(u64, u64)> {
+    let mut parts = line.split_whitespace();
+    if parts.next()? != "cpu" {
+        return None;
+    }
+    // Columns: user, nice, system, idle, iowait, irq, softirq, steal
+    let cols: Vec<u64> = parts
+        .take(8)
+        .filter_map(|s| s.parse::<u64>().ok())
+        .collect();
+    if cols.len() < 4 {
+        return None;
+    }
+    let total: u64 = cols.iter().sum();
+    let idle = cols[3].saturating_add(cols.get(4).copied().unwrap_or(0));
+    Some((total, idle))
 }
 
 fn section_between<'a>(src: &'a str, start_marker: Option<&str>, end_marker: Option<&str>) -> &'a str {
@@ -203,9 +297,8 @@ fn infer_default_port(svc: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_proc_df_systemctl_and_docker_output() {
-        let base = ServerOverview {
+    fn sample_base() -> ServerOverview {
+        ServerOverview {
             id: "srv-us".to_string(),
             name: "US-West-Oracle".to_string(),
             region: "圣何塞".to_string(),
@@ -222,17 +315,32 @@ mod tests {
             load_1m: 0.1,
             uptime_days: 1,
             status: "ok".to_string(),
-            services: vec![],
-        };
+            services: vec![ManagedServiceStatus {
+                name: "stale-svc".to_string(),
+                listen_port: "80".to_string(),
+                uptime_label: "1 天".to_string(),
+                status: "ok".to_string(),
+                status_text: "运行中".to_string(),
+            }],
+        }
+    }
 
+    #[test]
+    fn parses_proc_stat_df_systemctl_and_docker_output() {
+        let base = sample_base();
+        // High load_1m (9.84) on multi-core host should NOT distort cpu_pct to 99.0%;
+        // /proc/stat delta here is (250 busy / 1000 total) = 25.0%.
         let sample = "\
-0.24 0.19 0.15 1/240 4211
+9.84 8.50 7.12 2/240 4211
+===CPU===
+cpu  1000 0 200 8800 0 0 0 0 0 0
+cpu  1200 0 250 9550 0 0 0 0 0 0
 ===MEM===
 MemTotal:       25165824 kB
 MemFree:         8388608 kB
 MemAvailable:   14680064 kB
 ===DISK===
-/dev/sda1 128849018880 45097156608 83751862272 35% /
+/dev/mapper/ubuntu--vg-ubuntu--lv 128849018880 45097156608 83751862272 35% /
 ===UPTIME===
 3628800.42 14000000.00
 ===SYSTEMCTL===
@@ -244,7 +352,8 @@ edge-relay|Up 12 days
 ";
 
         let parsed = parse_telemetry_output(&base, sample);
-        assert!((parsed.load_1m - 0.24).abs() < 0.001);
+        assert!((parsed.load_1m - 9.84).abs() < 0.001);
+        assert!((parsed.cpu_pct - 25.0).abs() < 0.1);
         assert_eq!(parsed.mem_total_mb, 24576);
         assert_eq!(parsed.mem_used_mb, 10240);
         assert_eq!(parsed.disk_total_gb, 120);
@@ -254,5 +363,42 @@ edge-relay|Up 12 days
         assert_eq!(parsed.services[0].name, "xray");
         assert_eq!(parsed.services[2].name, "edge-relay");
         assert_eq!(parsed.status, "ok");
+    }
+
+    #[test]
+    fn empty_services_clears_stale_cache() {
+        let base = sample_base();
+        let sample = "\
+0.10 0.10 0.10 1/100 123
+===CPU===
+cpu  100 0 50 850 0 0 0 0
+cpu  110 0 55 935 0 0 0 0
+===MEM===
+MemTotal:       4194304 kB
+MemAvailable:   2097152 kB
+===DISK===
+/dev/vda1 53687091200 10737418240 42949672960 20% /
+===UPTIME===
+86400.0 86400.0
+===SYSTEMCTL===
+xray:inactive
+===DOCKER===
+";
+        let parsed = parse_telemetry_output(&base, sample);
+        assert!(parsed.services.is_empty());
+        assert!((parsed.cpu_pct - 15.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn builds_multi_init_reload_command() {
+        let svc_cmd = build_reload_service_command("nginx", false);
+        assert!(svc_cmd.contains("systemctl"));
+        assert!(svc_cmd.contains("rc-service"));
+        assert!(svc_cmd.contains("service"));
+        assert!(svc_cmd.contains("docker restart"));
+        assert!(svc_cmd.contains("exit 127"));
+
+        let container_cmd = build_reload_service_command("edge-relay", true);
+        assert_eq!(container_cmd, "docker restart edge-relay");
     }
 }

@@ -8,19 +8,27 @@ import type { ServerOverview } from '@/types/ipc';
 
 interface SshTerminalProps {
   server: ServerOverview;
+  visible?: boolean;
 }
 
-export const SshTerminal: React.FC<SshTerminalProps> = ({ server }) => {
+const SSH_CLOSED_SENTINEL = '[opentruth:ssh-closed]';
+
+export const SshTerminal: React.FC<SshTerminalProps> = ({
+  server,
+  visible = true,
+}) => {
   const pushToast = useAppStore((s) => s.pushToast);
   const setActivePtySessionId = useAppStore((s) => s.setActivePtySessionId);
   const setAiScope = useAppStore((s) => s.setAiScope);
   const setAiOpen = useAppStore((s) => s.setAiOpen);
-  const sendAiPrompt = useAppStore((s) => s.sendAiPrompt);
+  const setAiDraftPrompt = useAppStore((s) => s.setAiDraftPrompt);
+  const setAiAttachedTerminalCtx = useAppStore((s) => s.setAiAttachedTerminalCtx);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const sentinelTailRef = useRef<string>('');
 
   const [connected, setConnected] = useState(false);
   const [reconnectSeq, setReconnectSeq] = useState(0);
@@ -39,9 +47,19 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({ server }) => {
     fitAddon.fit();
     const cols = Math.max(40, term.cols || 80);
     const rows = Math.max(10, term.rows || 18);
+    sentinelTailRef.current = '';
+    const decoder = new TextDecoder();
 
     try {
       const sid = await bridge.ssh_pty_open(server.id, cols, rows, (bytes) => {
+        const textChunk = decoder.decode(bytes, { stream: true });
+        const combined = sentinelTailRef.current + textChunk;
+        sentinelTailRef.current = combined.slice(-64);
+        if (combined.includes(SSH_CLOSED_SENTINEL)) {
+          sessionIdRef.current = null;
+          setActivePtySessionId(null);
+          setConnected(false);
+        }
         term.write(bytes);
       });
       sessionIdRef.current = sid;
@@ -53,6 +71,27 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({ server }) => {
       pushToast(err instanceof Error ? err.message : '打开 SSH PTY 失败', 'err');
     }
   }, [server.id, pushToast, setActivePtySessionId]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const raf = requestAnimationFrame(() => {
+      const term = termRef.current;
+      const fitAddon = fitRef.current;
+      if (term && fitAddon) {
+        try {
+          fitAddon.fit();
+          const sid = sessionIdRef.current;
+          if (sid) {
+            void bridge.ssh_pty_resize(sid, term.cols, term.rows).catch(() => undefined);
+          }
+          term.focus();
+        } catch {
+          // ignore fit error
+        }
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [visible]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -192,7 +231,9 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({ server }) => {
     const prompt = ctx?.trim()
       ? `请结合我在 ${server.name} SSH 终端采集的最近输出，诊断主机资源与运行状态并给出排查建议。`
       : `请结合 ${server.name} 当前资源（CPU ${server.cpu_pct}%）协助排查潜在故障。`;
-    await sendAiPrompt(prompt, ctx);
+    setAiAttachedTerminalCtx(ctx && ctx.trim() ? ctx : null);
+    setAiDraftPrompt(prompt);
+    pushToast('已将终端上下文预填至 AI 输入框，请确认后发送', 'info');
   };
 
   return (

@@ -10,6 +10,9 @@ use crate::state::AppState;
 #[tauri::command]
 #[specta::specta]
 pub async fn ai_list_sessions(state: State<'_, AppState>) -> AppResult<Vec<AiSessionDto>> {
+    let _ = state
+        .db
+        .expire_stale_pending_plans(chrono::Utc::now().timestamp());
     state.db.list_ai_sessions()
 }
 

@@ -4,12 +4,13 @@ import { useAppStore } from '@/store/useAppStore';
 
 export const ToastHost: React.FC = () => {
   const toasts = useAppStore((s) => s.toasts);
+  const visibleToasts = toasts.slice(-2);
 
-  if (toasts.length === 0) return null;
+  if (visibleToasts.length === 0) return null;
 
   return (
     <div className="toast-host" aria-live="polite">
-      {toasts.map((t) => {
+      {visibleToasts.map((t) => {
         const Icon =
           t.tone === 'ok'
             ? Check

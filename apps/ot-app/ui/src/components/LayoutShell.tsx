@@ -28,6 +28,7 @@ import {
   WinMinIcon,
 } from '@/components/Icons';
 import { AiSidecar } from '@/components/AiSidecar';
+import { ToastHost } from '@/components/ToastHost';
 import type { ActiveView } from '@/types/ipc';
 
 interface LayoutShellProps {
@@ -247,6 +248,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       </header>
 
       <main className="workspace-body">{children}</main>
+      <ToastHost />
     </div>
   );
 
@@ -255,10 +257,10 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       {/* Windows / Linux OS-authentic Titlebar */}
       <div className="os-titlebar" data-tauri-drag-region>
         <div className="os-tb-left">
-          <BrandMark size={14} />
+          {os !== 'linux' && <BrandMark size={14} />}
           <span className="os-tb-title-win">OpenTruth Client</span>
         </div>
-        <div className="os-tb-center">OpenTruth Client</div>
+        <div className="os-tb-center" data-tauri-drag-region>OpenTruth Client</div>
         <div className="win-controls">
           <button
             className="win-ctrl"

@@ -1,9 +1,12 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(not(target_os = "linux"))]
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{Child, Command as TokioCommand};
 use tokio::sync::{broadcast, Mutex};
 
@@ -79,6 +82,7 @@ impl WatchdogController {
         }
     }
 
+    #[allow(dead_code)]
     pub fn subscribe_notifications(&self) -> broadcast::Receiver<RpcNotification> {
         self.notify_tx.subscribe()
     }
@@ -101,6 +105,7 @@ impl WatchdogController {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn current_state(&self) -> DaemonState {
         self.inner.lock().await.state
     }
@@ -194,7 +199,31 @@ impl WatchdogController {
         }
 
         match spawn_mihomo_process(&guard.mihomo_bin, &guard.runtime_config_path) {
-            Ok(child) => {
+            Ok(mut child) => {
+                // Verify mihomo survives initial startup (catches TUN permission or port errors).
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        guard.state = DaemonState::EmergencyRollback;
+                        let _ = restore_from_snapshot(&guard.snapshot_path);
+                        guard.state = DaemonState::Idle;
+                        return Err(internal_err(format!(
+                            "mihomo core exited immediately after start ({status})"
+                        )));
+                    }
+                    Err(err) => {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        guard.state = DaemonState::EmergencyRollback;
+                        let _ = restore_from_snapshot(&guard.snapshot_path);
+                        guard.state = DaemonState::Idle;
+                        return Err(internal_err(format!(
+                            "failed to probe mihomo child liveness: {err}"
+                        )));
+                    }
+                    Ok(None) => {}
+                }
+
                 let pid = child.id().unwrap_or(0);
                 let now = unix_now_secs();
                 if p.set_system_proxy {
@@ -226,16 +255,42 @@ impl WatchdogController {
     }
 
     async fn on_core_reload(&self, p: CoreReloadParams) -> Result<CoreReloadResult, RpcErrorObject> {
-        let mut guard = self.inner.lock().await;
-        tokio::fs::write(&guard.runtime_config_path, p.runtime_yaml.as_bytes())
+        let (cfg_path, controller_addr, controller_secret, core_pid) = {
+            let guard = self.inner.lock().await;
+            if guard.state != DaemonState::Running || guard.core_child.is_none() {
+                return Err(internal_err("mihomo core is not running".to_string()));
+            }
+            let Some(prev) = guard.last_start_params.as_ref() else {
+                return Err(internal_err(
+                    "missing start parameters for active mihomo core".to_string(),
+                ));
+            };
+            (
+                guard.runtime_config_path.clone(),
+                prev.controller_addr.clone(),
+                prev.controller_secret.clone(),
+                guard.core_pid.unwrap_or(0),
+            )
+        };
+
+        tokio::fs::write(&cfg_path, p.runtime_yaml.as_bytes())
             .await
             .map_err(|e| internal_err(format!("failed to write reloaded yaml: {e}")))?;
+        let persisted_yaml = tokio::fs::read_to_string(&cfg_path)
+            .await
+            .map_err(|e| internal_err(format!("failed to read back reloaded yaml: {e}")))?;
+
+        reload_mihomo_over_controller(&controller_addr, &controller_secret, &persisted_yaml)
+            .await
+            .map_err(internal_err)?;
+
+        let mut guard = self.inner.lock().await;
         if let Some(prev) = &mut guard.last_start_params {
-            prev.runtime_yaml = p.runtime_yaml;
+            prev.runtime_yaml = persisted_yaml;
         }
         Ok(CoreReloadResult {
             reloaded: true,
-            core_pid: guard.core_pid.unwrap_or(0),
+            core_pid: guard.core_pid.unwrap_or(core_pid),
         })
     }
 
@@ -476,5 +531,107 @@ fn internal_err(msg: String) -> RpcErrorObject {
         code: RPC_ERR_INTERNAL,
         message: msg,
         data: None,
+    }
+}
+
+trait AsyncIo: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncIo for T {}
+
+async fn connect_controller_stream(addr: &str) -> Result<Box<dyn AsyncIo>, String> {
+    #[cfg(unix)]
+    {
+        let stream = tokio::net::UnixStream::connect(addr)
+            .await
+            .map_err(|e| format!("failed to connect mihomo UDS {addr}: {e}"))?;
+        Ok(Box::new(stream))
+    }
+    #[cfg(windows)]
+    {
+        let pipe = tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(addr)
+            .map_err(|e| format!("failed to connect mihomo Named Pipe {addr}: {e}"))?;
+        Ok(Box::new(pipe))
+    }
+}
+
+async fn reload_mihomo_over_controller(
+    controller_addr: &str,
+    controller_secret: &str,
+    yaml_payload: &str,
+) -> Result<(), String> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "path": "",
+        "payload": yaml_payload,
+    }))
+    .map_err(|e| format!("failed to serialize reload payload: {e}"))?;
+
+    let fut = async {
+        let mut stream = connect_controller_stream(controller_addr).await?;
+        let header = format!(
+            "PUT /configs?force=true HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {controller_secret}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream
+            .write_all(header.as_bytes())
+            .await
+            .map_err(|e| format!("mihomo reload header write failed: {e}"))?;
+        stream
+            .write_all(&body)
+            .await
+            .map_err(|e| format!("mihomo reload body write failed: {e}"))?;
+        stream
+            .flush()
+            .await
+            .map_err(|e| format!("mihomo reload flush failed: {e}"))?;
+
+        let mut raw = Vec::new();
+        stream
+            .read_to_end(&mut raw)
+            .await
+            .map_err(|e| format!("mihomo reload response read failed: {e}"))?;
+
+        let sep = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or_else(|| "malformed HTTP response from mihomo controller".to_string())?;
+        let head = String::from_utf8_lossy(&raw[..sep]);
+        let status = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse::<u16>().ok())
+            .ok_or_else(|| "missing HTTP status from mihomo controller".to_string())?;
+        if !(200..300).contains(&status) {
+            let detail = String::from_utf8_lossy(&raw[sep + 4..]);
+            return Err(format!("mihomo reload returned HTTP {status}: {detail}"));
+        }
+        Ok(())
+    };
+
+    tokio::time::timeout(Duration::from_secs(10), fut)
+        .await
+        .map_err(|_| "mihomo controller reload timed out after 10s".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reload_fails_when_core_is_not_running() {
+        let tmp = std::env::temp_dir().join("ot-daemon-test-watchdog");
+        let wd = WatchdogController::new(
+            PathBuf::from("mihomo"),
+            tmp.join("runtime.yaml"),
+            tmp.join("snapshot.json"),
+        );
+        assert_eq!(wd.current_state().await, DaemonState::Idle);
+        let _rx = wd.subscribe_notifications();
+        let res = wd
+            .on_core_reload(CoreReloadParams {
+                runtime_yaml: "mixed-port: 17897\n".to_string(),
+            })
+            .await;
+        assert!(res.is_err());
     }
 }

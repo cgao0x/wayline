@@ -27,7 +27,6 @@ pub struct ExecOutput {
 #[derive(Debug, Clone)]
 struct ObservedHostKey {
     algorithm: String,
-    public_key_b64: String,
     sha256_fingerprint: String,
     mismatch_expected_fp: Option<String>,
 }
@@ -58,24 +57,19 @@ impl client::Handler for TofuClientHandler {
         let digest = Sha256::digest(&key_bytes);
         let sha256_fingerprint = format!("SHA256:{}", B64_NO_PAD.encode(digest));
 
-        let existing = self
+        // Check ALL known_hosts entries for this (host, port) endpoint to prevent
+        // MITM downgrade/bypass by switching host key algorithms.
+        let endpoint_entries = self
             .db
-            .get_known_host(&self.host, self.port, &algorithm)
-            .ok()
-            .flatten();
-
-        let mismatch_expected_fp = match &existing {
-            Some(entry) if entry.sha256_fingerprint != sha256_fingerprint => {
-                Some(entry.sha256_fingerprint.clone())
-            }
-            _ => None,
-        };
+            .list_known_hosts_for_endpoint(&self.host, self.port)
+            .unwrap_or_default();
+        let (existing_same_algo, mismatch_expected_fp) =
+            evaluate_endpoint_known_hosts(&endpoint_entries, &algorithm, &sha256_fingerprint);
 
         {
             let mut obs = self.observed.lock().await;
             *obs = Some(ObservedHostKey {
                 algorithm: algorithm.clone(),
-                public_key_b64: public_key_b64.clone(),
                 sha256_fingerprint: sha256_fingerprint.clone(),
                 mismatch_expected_fp: mismatch_expected_fp.clone(),
             });
@@ -98,7 +92,7 @@ impl client::Handler for TofuClientHandler {
 
         // Persist or refresh last_verified_at in `known_hosts`.
         let now = Utc::now().timestamp();
-        let first_seen = existing.map(|e| e.first_seen_at).unwrap_or(now);
+        let first_seen = existing_same_algo.map(|e| e.first_seen_at).unwrap_or(now);
         let _ = self.db.upsert_known_host(&KnownHostEntry {
             host: self.host.clone(),
             port: self.port,
@@ -166,9 +160,7 @@ impl SshPool {
         let obs = observed.lock().await.clone();
         match obs {
             Some(key_info) => {
-                let is_known = db
-                    .get_known_host(clean_host, port, &key_info.algorithm)?
-                    .is_some();
+                let is_known = !db.list_known_hosts_for_endpoint(clean_host, port)?.is_empty();
                 Ok(HostKeyChallenge {
                     host: clean_host.to_string(),
                     port,
@@ -220,7 +212,11 @@ impl SshPool {
         server_id: &str,
     ) -> AppResult<Arc<Mutex<Handle<TofuClientHandler>>>> {
         if let Some(existing) = self.handles.read().await.get(server_id).cloned() {
-            return Ok(existing);
+            let is_closed = existing.lock().await.is_closed();
+            if !is_closed {
+                return Ok(existing);
+            }
+            self.handles.write().await.remove(server_id);
         }
 
         let meta = db.get_server_credential_meta(server_id)?;
@@ -344,7 +340,7 @@ impl SshPool {
                         message: format!("failed to list ssh-agent identities: {e}"),
                     })?;
                     for key in keys {
-                        let (mut next_agent, res) =
+                        let (next_agent, res) =
                             handle.authenticate_future(username, key, agent).await;
                         agent = next_agent;
                         if res.is_ok_and(|ok| ok) {
@@ -366,6 +362,7 @@ impl SshPool {
     }
 
     /// Execute a command on `server_id` over a single SSH exec channel.
+    /// Automatically evicts a stale pooled handle and retries once on connection drop.
     pub async fn exec_command(
         &self,
         db: &Database,
@@ -373,38 +370,135 @@ impl SshPool {
         server_id: &str,
         command: &str,
     ) -> AppResult<ExecOutput> {
-        let handle = self.get_or_connect(db, secrets, server_id).await?;
-        let mut channel = {
-            let guard = handle.lock().await;
-            guard
-                .channel_open_session()
-                .await
-                .map_err(|e| AppError::SshError {
-                    message: format!("failed to open SSH exec channel: {e}"),
-                })?
+        self.exec_command_cancellable(db, secrets, server_id, command, std::future::pending())
+            .await
+    }
+
+    /// Execute a command on `server_id` with cancellation support: on cancellation,
+    /// sends best-effort SSH `SIGINT` + `EOF` + `Close` to the remote channel.
+    pub async fn exec_command_cancellable<F>(
+        &self,
+        db: &Database,
+        secrets: &SecretStore,
+        server_id: &str,
+        command: &str,
+        cancel_fut: F,
+    ) -> AppResult<ExecOutput>
+    where
+        F: std::future::Future<Output = ()> + Send,
+    {
+        tokio::pin!(cancel_fut);
+        let had_cached = self.handles.read().await.contains_key(server_id);
+        match self
+            .exec_command_once(db, secrets, server_id, command, &mut cancel_fut)
+            .await
+        {
+            Ok(out) => Ok(out),
+            Err(err) if had_cached && is_retryable_connection_error(&err) => {
+                self.evict_handle(server_id).await;
+                self.exec_command_once(db, secrets, server_id, command, &mut cancel_fut)
+                    .await
+            }
+            Err(err) => {
+                if is_retryable_connection_error(&err) {
+                    self.evict_handle(server_id).await;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn exec_command_once<F>(
+        &self,
+        db: &Database,
+        secrets: &SecretStore,
+        server_id: &str,
+        command: &str,
+        cancel_fut: &mut std::pin::Pin<&mut F>,
+    ) -> AppResult<ExecOutput>
+    where
+        F: std::future::Future<Output = ()> + Send,
+    {
+        let handle = tokio::select! {
+            _ = cancel_fut.as_mut() => {
+                return Err(AppError::SshError {
+                    message: "execution aborted via CancellationToken".to_string(),
+                });
+            }
+            res = self.get_or_connect(db, secrets, server_id) => res?,
         };
 
-        channel
-            .exec(true, command)
-            .await
-            .map_err(|e| AppError::SshError {
-                message: format!("failed to execute SSH command: {e}"),
-            })?;
+        let mut channel = tokio::select! {
+            _ = cancel_fut.as_mut() => {
+                return Err(AppError::SshError {
+                    message: "execution aborted via CancellationToken".to_string(),
+                });
+            }
+            res = async {
+                let guard = handle.lock().await;
+                guard.channel_open_session().await
+            } => {
+                res.map_err(|e| AppError::SshError {
+                    message: format!("failed to open SSH exec channel: {e}"),
+                })?
+            }
+        };
+
+        tokio::select! {
+            _ = cancel_fut.as_mut() => {
+                let _ = channel.signal(russh::Sig::INT).await;
+                let _ = channel.eof().await;
+                let _ = channel.close().await;
+                return Err(AppError::SshError {
+                    message: "execution aborted via CancellationToken".to_string(),
+                });
+            }
+            res = channel.exec(true, command) => {
+                res.map_err(|e| AppError::SshError {
+                    message: format!("failed to execute SSH command: {e}"),
+                })?;
+            }
+        }
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code: i32 = 0;
+        let mut saw_exit_or_eof = false;
 
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
-                    stderr.extend_from_slice(&data)
+        loop {
+            tokio::select! {
+                _ = cancel_fut.as_mut() => {
+                    let _ = channel.signal(russh::Sig::INT).await;
+                    let _ = channel.eof().await;
+                    let _ = channel.close().await;
+                    return Err(AppError::SshError {
+                        message: "execution aborted via CancellationToken".to_string(),
+                    });
                 }
-                ChannelMsg::ExitStatus { exit_status } => exit_code = exit_status as i32,
-                ChannelMsg::Eof => {}
-                _ => {}
+                msg = channel.wait() => {
+                    match msg {
+                        Some(ChannelMsg::Data { data }) => stdout.extend_from_slice(&data),
+                        Some(ChannelMsg::ExtendedData { data, ext }) if ext == 1 => {
+                            stderr.extend_from_slice(&data)
+                        }
+                        Some(ChannelMsg::ExitStatus { exit_status }) => {
+                            exit_code = exit_status as i32;
+                            saw_exit_or_eof = true;
+                        }
+                        Some(ChannelMsg::Eof) => {
+                            saw_exit_or_eof = true;
+                        }
+                        None => break,
+                        _ => {}
+                    }
+                }
             }
+        }
+
+        if !saw_exit_or_eof && stdout.is_empty() && stderr.is_empty() {
+            return Err(AppError::SshError {
+                message: "SSH channel closed unexpectedly before command completion".to_string(),
+            });
         }
 
         Ok(ExecOutput {
@@ -412,6 +506,11 @@ impl SshPool {
             stderr: String::from_utf8_lossy(&stderr).into_owned(),
             exit_code,
         })
+    }
+
+    /// Evict a cached handle without waiting for remote disconnect.
+    pub async fn evict_handle(&self, server_id: &str) {
+        self.handles.write().await.remove(server_id);
     }
 
     /// Disconnect and evict a pooled SSH handle (e.g. when removing a server).
@@ -423,6 +522,42 @@ impl SshPool {
                 .await;
         }
     }
+}
+
+fn is_retryable_connection_error(err: &AppError) -> bool {
+    match err {
+        AppError::SshError { message } => {
+            !message.contains("aborted via CancellationToken")
+                && !message.contains("auth failed")
+                && !message.contains("rejected")
+        }
+        _ => false,
+    }
+}
+
+fn evaluate_endpoint_known_hosts(
+    endpoint_entries: &[KnownHostEntry],
+    algorithm: &str,
+    sha256_fingerprint: &str,
+) -> (Option<KnownHostEntry>, Option<String>) {
+    let existing_same_algo = endpoint_entries
+        .iter()
+        .find(|e| e.algorithm == algorithm)
+        .cloned();
+
+    let mismatch_expected_fp = if let Some(entry) = &existing_same_algo {
+        if entry.sha256_fingerprint != sha256_fingerprint {
+            Some(entry.sha256_fingerprint.clone())
+        } else {
+            None
+        }
+    } else if let Some(other) = endpoint_entries.first() {
+        Some(format!("{} ({})", other.sha256_fingerprint, other.algorithm))
+    } else {
+        None
+    };
+
+    (existing_same_algo, mismatch_expected_fp)
 }
 
 fn resolve_private_key_material(raw: &str) -> AppResult<String> {
@@ -444,5 +579,41 @@ fn resolve_private_key_material(raw: &str) -> AppResult<String> {
         })
     } else {
         Ok(trimmed.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_tofu_algorithm_switch_and_fingerprint_mismatch() {
+        let pinned = vec![KnownHostEntry {
+            host: "10.0.0.1".to_string(),
+            port: 22,
+            algorithm: "ssh-ed25519".to_string(),
+            public_key_b64: String::new(),
+            sha256_fingerprint: "SHA256:AAAA".to_string(),
+            first_seen_at: 100,
+            last_verified_at: 100,
+        }];
+
+        // Same algo, same fp -> OK
+        let (same, mismatch) = evaluate_endpoint_known_hosts(&pinned, "ssh-ed25519", "SHA256:AAAA");
+        assert!(same.is_some());
+        assert!(mismatch.is_none());
+
+        // Same algo, changed fp -> Mismatch
+        let (_, mismatch) = evaluate_endpoint_known_hosts(&pinned, "ssh-ed25519", "SHA256:BBBB");
+        assert_eq!(mismatch.as_deref(), Some("SHA256:AAAA"));
+
+        // Different algo (MITM downgrade attempt) -> Mismatch
+        let (same, mismatch) = evaluate_endpoint_known_hosts(&pinned, "ssh-rsa", "SHA256:CCCC");
+        assert!(same.is_none());
+        assert_eq!(mismatch.as_deref(), Some("SHA256:AAAA (ssh-ed25519)"));
+
+        // Unknown host -> OK
+        let (_, mismatch) = evaluate_endpoint_known_hosts(&[], "ssh-ed25519", "SHA256:AAAA");
+        assert!(mismatch.is_none());
     }
 }

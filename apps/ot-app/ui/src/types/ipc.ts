@@ -242,6 +242,40 @@ export interface ServerOverview {
   services: ManagedServiceStatus[];
 }
 
+export interface UpdateServerParams {
+  server_id: string;
+  name: string;
+  region: string;
+  spec: string;
+  host: string;
+  port: number;
+  username: string;
+}
+
+export interface AddTrafficRuleParams {
+  name: string;
+  description: string;
+  match_expr: string;
+  policy: TrafficPolicy;
+}
+
+export interface TrafficPolicyChangedEvent {
+  target_host: string;
+  policy: TrafficPolicy;
+}
+
+export interface DaemonCoreExitedEvent {
+  exit_code: number | null;
+  restarting: boolean;
+  attempt: number;
+}
+
+export interface DaemonFailoverEvent {
+  group: string;
+  from: string;
+  to: string;
+}
+
 export interface AddServerParams {
   name: string;
   host: string;
@@ -294,6 +328,15 @@ export interface AiExecutionPlanDto {
   logs?: AiPlanLogEntry[];
 }
 
+export interface AiErrorInfo {
+  reason: string;
+  provider?: string;
+  is_key_error?: boolean;
+  is_ollama_error?: boolean;
+  retry_prompt?: string;
+  retry_attached_ctx?: string | null;
+}
+
 export interface AiMessageDto {
   id: string;
   session_id: string;
@@ -301,6 +344,7 @@ export interface AiMessageDto {
   content: string;
   plan: AiExecutionPlanDto | null;
   created_at: number;
+  error_info?: AiErrorInfo;
 }
 
 export interface AiSessionDto {

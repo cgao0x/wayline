@@ -6,7 +6,6 @@ import { BrandMark } from '@/components/Icons';
 import { LayoutShell } from '@/components/LayoutShell';
 import { CommandPalette } from '@/components/CommandPalette';
 import { Modals } from '@/components/Modals';
-import { ToastHost } from '@/components/ToastHost';
 import { RoutesView } from '@/views/RoutesView';
 import { ServersView } from '@/views/ServersView';
 import { TrafficView } from '@/views/TrafficView';
@@ -19,9 +18,12 @@ const OS_OPTIONS: Array<{ id: OsPlatform; label: string }> = [
   { id: 'linux', label: 'Linux' },
 ];
 
+let trafficSubChain: Promise<void> = Promise.resolve();
+
 export const App: React.FC = () => {
   const os = useAppStore((s) => s.os);
   const theme = useAppStore((s) => s.theme);
+  const themePreference = useAppStore((s) => s.themePreference);
   const stageExpanded = useAppStore((s) => s.stageExpanded);
   const activeView = useAppStore((s) => s.activeView);
   const trafficPaused = useAppStore((s) => s.trafficPaused);
@@ -29,9 +31,11 @@ export const App: React.FC = () => {
   const activeModal = useAppStore((s) => s.activeModal);
 
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const initEventListeners = useAppStore((s) => s.initEventListeners);
   const startTrafficSubscription = useAppStore(
     (s) => s.startTrafficSubscription
   );
+  const syncSystemTheme = useAppStore((s) => s.syncSystemTheme);
   const setOs = useAppStore((s) => s.setOs);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const toggleStageExpanded = useAppStore((s) => s.toggleStageExpanded);
@@ -45,8 +49,39 @@ export const App: React.FC = () => {
   }, [bootstrap]);
 
   useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+
+    void initEventListeners().then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [initEventListeners]);
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (themePreference !== 'system' || typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => syncSystemTheme();
+    syncSystemTheme();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [themePreference, syncSystemTheme]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-os', os);
@@ -56,17 +91,29 @@ export const App: React.FC = () => {
     let active = true;
     let unsub: (() => void) | undefined;
 
-    void startTrafficSubscription().then((fn) => {
-      if (active) {
-        unsub = fn;
-      } else {
-        fn();
-      }
-    });
+    trafficSubChain = trafficSubChain
+      .then(async () => {
+        if (!active) return;
+        const fn = await startTrafficSubscription();
+        if (active) {
+          unsub = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => undefined);
 
     return () => {
       active = false;
-      if (unsub) unsub();
+      trafficSubChain = trafficSubChain
+        .then(async () => {
+          if (unsub) {
+            const fn = unsub;
+            unsub = undefined;
+            fn();
+          }
+        })
+        .catch(() => undefined);
     };
   }, [startTrafficSubscription]);
 
@@ -197,7 +244,6 @@ export const App: React.FC = () => {
 
       <CommandPalette />
       <Modals />
-      <ToastHost />
     </div>
   );
 };

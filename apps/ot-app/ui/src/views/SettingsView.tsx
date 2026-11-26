@@ -1,20 +1,99 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import * as Switch from '@radix-ui/react-switch';
 import {
+  Activity,
   Check,
   ChevronDown,
-  Copy,
+  ChevronRight,
   KeyRound,
   Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { AVAILABLE_MODELS } from '@/api/bridge';
+import { AVAILABLE_MODELS, isTauriRuntime } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
 import { shortcutLabel } from '@/components/Icons';
-import type { ApprovalDecision, RiskLevel } from '@/types/ipc';
+import type { ApprovalDecision, RiskLevel, ThemePreference } from '@/types/ipc';
+
+const PROVIDER_META_STORAGE_KEY = 'opentruth:ai_provider_meta_v1';
+
+type ProviderId = 'gemini' | 'claude' | 'openai' | 'ollama';
+
+interface ProviderMeta {
+  baseUrl?: string;
+  modelId?: string;
+}
+
+const DEFAULT_PROVIDER_HINTS: Record<
+  ProviderId,
+  {
+    label: string;
+    baseUrlKey: string;
+    modelKey: string;
+    defaultBaseUrl: string;
+    defaultModel: string;
+    baseUrlSub: string;
+    modelSub: string;
+  }
+> = {
+  gemini: {
+    label: 'Gemini',
+    baseUrlKey: 'gemini_base_url',
+    modelKey: 'gemini_model',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com',
+    defaultModel: 'gemini-2.5-pro',
+    baseUrlSub: '可填写官方地址或中转代理地址',
+    modelSub: '默认 gemini-2.5-pro，可改为 gemini-2.5-flash 等',
+  },
+  claude: {
+    label: 'Claude',
+    baseUrlKey: 'claude_base_url',
+    modelKey: 'claude_model',
+    defaultBaseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-3-7-sonnet-latest',
+    baseUrlSub: '可填写 Anthropic 官方或兼容中转地址',
+    modelSub: '默认 claude-3-7-sonnet-latest，可改为 claude-sonnet-4-0 等',
+  },
+  openai: {
+    label: 'OpenAI 兼容',
+    baseUrlKey: 'openai_base_url',
+    modelKey: 'openai_model',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o',
+    baseUrlSub: '支持 OpenAI、DeepSeek、OneAPI / NewAPI 等兼容端点',
+    modelSub: '默认 gpt-4o，可改为 deepseek-chat、gpt-4.1 等',
+  },
+  ollama: {
+    label: 'Ollama',
+    baseUrlKey: 'ollama_url',
+    modelKey: 'ollama_model',
+    defaultBaseUrl: 'http://127.0.0.1:11434',
+    defaultModel: 'qwen2.5:14b',
+    baseUrlSub: '默认 http://127.0.0.1:11434',
+    modelSub: '默认 qwen2.5:14b，可填写已拉取的任意本地模型',
+  },
+};
+
+function loadProviderMetaMap(): Partial<Record<ProviderId, ProviderMeta>> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(PROVIDER_META_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Partial<Record<ProviderId, ProviderMeta>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProviderMetaMap(next: Partial<Record<ProviderId, ProviderMeta>>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(PROVIDER_META_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function formatRelTime(unixSec: number): string {
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
@@ -58,7 +137,7 @@ function decisionLabel(d: ApprovalDecision): string {
   }
 }
 
-function resolveProviderKeyringId(aiModel: string): 'gemini' | 'claude' | 'openai' | 'ollama' {
+function resolveProviderKeyringId(aiModel: string): ProviderId {
   const lc = aiModel.toLowerCase();
   if (lc.includes('claude')) return 'claude';
   if (lc.includes('gpt') || lc.includes('openai')) return 'openai';
@@ -66,13 +145,21 @@ function resolveProviderKeyringId(aiModel: string): 'gemini' | 'claude' | 'opena
   return 'gemini';
 }
 
+const THEME_OPTIONS: Array<{ id: ThemePreference; label: string }> = [
+  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '深色' },
+  { id: 'system', label: '跟随系统' },
+];
+
 export const SettingsView: React.FC = () => {
   const os = useAppStore((s) => s.os);
+  const themePreference = useAppStore((s) => s.themePreference);
   const network = useAppStore((s) => s.network);
   const settings = useAppStore((s) => s.settings);
   const auditLogs = useAppStore((s) => s.auditLogs);
   const syncing = useAppStore((s) => s.syncing);
 
+  const setThemePreference = useAppStore((s) => s.setThemePreference);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const openModal = useAppStore((s) => s.openModal);
   const refreshSubscription = useAppStore((s) => s.refreshSubscription);
@@ -83,17 +170,55 @@ export const SettingsView: React.FC = () => {
   const resetDemo = useAppStore((s) => s.resetDemo);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const [endpointDraft, setEndpointDraft] = useState('');
-  const [customModelDraft, setCustomModelDraft] = useState('');
-  const [savingSecret, setSavingSecret] = useState(false);
+  const isTauri = isTauriRuntime();
+  const [providerMeta, setProviderMeta] = useState<Partial<Record<ProviderId, ProviderMeta>>>(
+    () => loadProviderMetaMap()
+  );
 
   const subscriptions = network?.subscriptions ?? [];
   const devices = settings?.sync_status?.devices ?? [];
   const aiModel = settings?.ai_model ?? AVAILABLE_MODELS[0];
   const providerKeyId = resolveProviderKeyringId(aiModel);
+  const providerHint = DEFAULT_PROVIDER_HINTS[providerKeyId];
+
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [endpointDraft, setEndpointDraft] = useState(
+    () => providerMeta[providerKeyId]?.baseUrl ?? ''
+  );
+  const [customModelDraft, setCustomModelDraft] = useState(
+    () => providerMeta[providerKeyId]?.modelId ?? ''
+  );
+  const [syncEndpointDraft, setSyncEndpointDraft] = useState(
+    () => settings?.sync_endpoint ?? ''
+  );
+  const [savingSecret, setSavingSecret] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [connProbeResult, setConnProbeResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [expandedAuditId, setExpandedAuditId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setEndpointDraft(providerMeta[providerKeyId]?.baseUrl ?? '');
+    setCustomModelDraft(providerMeta[providerKeyId]?.modelId ?? '');
+    setConnProbeResult(null);
+  }, [providerKeyId, providerMeta]);
+
+  useEffect(() => {
+    setSyncEndpointDraft(settings?.sync_endpoint ?? '');
+  }, [settings?.sync_endpoint]);
+
   const hasModelKey = Boolean(
     settings?.configured_secrets?.[`ai_key:${providerKeyId}`]
+  );
+  const savedBaseUrlEcho = providerMeta[providerKeyId]?.baseUrl ?? '';
+  const savedModelEcho = providerMeta[providerKeyId]?.modelId ?? '';
+  const hasSavedBaseUrl = Boolean(
+    savedBaseUrlEcho || settings?.configured_secrets?.[`ai_key:${providerHint.baseUrlKey}`]
+  );
+  const hasSavedModel = Boolean(
+    savedModelEcho || settings?.configured_secrets?.[`ai_key:${providerHint.modelKey}`]
   );
 
   const handleSaveApiKey = async (e: React.FormEvent) => {
@@ -110,16 +235,25 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleSaveProviderConfig = async (
+  const handleSaveProviderField = async (
+    field: 'baseUrl' | 'modelId',
     keyId: string,
-    val: string,
-    clearFn: () => void
+    rawVal: string
   ) => {
-    if (!val.trim() || savingSecret) return;
+    const val = rawVal.trim();
+    if (!val || savingSecret) return;
     setSavingSecret(true);
     try {
-      await saveSecret('ai_key', keyId, val.trim());
-      clearFn();
+      await saveSecret('ai_key', keyId, val);
+      const nextMap: Partial<Record<ProviderId, ProviderMeta>> = {
+        ...providerMeta,
+        [providerKeyId]: {
+          ...(providerMeta[providerKeyId] ?? {}),
+          [field]: val,
+        },
+      };
+      setProviderMeta(nextMap);
+      saveProviderMetaMap(nextMap);
     } catch {
       // toast handled by store
     } finally {
@@ -127,17 +261,125 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleCopySubUrl = async (name: string, urlMasked: string) => {
+  const handleTestProviderConnection = async () => {
+    if (testingConn) return;
+    setTestingConn(true);
+    setConnProbeResult(null);
+    const targetBase = (
+      endpointDraft.trim() ||
+      savedBaseUrlEcho ||
+      providerHint.defaultBaseUrl
+    ).replace(/\/+$/, '');
+
     try {
-      await navigator.clipboard.writeText(urlMasked);
-      pushToast(`已复制订阅源信息：${name}`, 'ok');
-    } catch {
-      pushToast('复制失败', 'warn');
+      if (providerKeyId === 'ollama') {
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 3500);
+        const resp = await fetch(`${targetBase}/api/tags`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+        clearTimeout(tid);
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = (await resp.json()) as { models?: Array<{ name: string }> };
+        const names = (data.models ?? []).map((m) => m.name).slice(0, 4);
+        const msg =
+          names.length > 0
+            ? `Ollama 连通正常 · 检测到 ${data.models?.length ?? names.length} 个本地模型：${names.join(', ')}`
+            : `Ollama 服务在线 (${targetBase})，但尚未拉取本地模型（可运行 ollama pull ${providerHint.defaultModel}）`;
+        setConnProbeResult({ ok: true, text: msg });
+        pushToast('Ollama 探测成功', 'ok');
+        return;
+      }
+
+      if (!hasModelKey) {
+        const msg = `尚未配置 ${providerHint.label} API Key，请先写入密钥到系统钥匙串后再测试。`;
+        setConnProbeResult({ ok: false, text: msg });
+        pushToast(msg, 'warn');
+        return;
+      }
+
+      if (!/^https?:\/\/.+/i.test(targetBase)) {
+        const msg = `接口地址格式无效: ${targetBase}`;
+        setConnProbeResult({ ok: false, text: msg });
+        pushToast(msg, 'err');
+        return;
+      }
+
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 3500);
+      try {
+        await fetch(targetBase, {
+          method: 'HEAD',
+          mode: 'no-cors',
+          signal: controller.signal,
+        });
+        clearTimeout(tid);
+        const msg = `Keyring 密钥已就绪，端点 ${targetBase} 网络可达（实际鉴权将在对话请求时验证）。`;
+        setConnProbeResult({ ok: true, text: msg });
+        pushToast('端点可达性与密钥状态校验通过', 'ok');
+      } catch (err) {
+        clearTimeout(tid);
+        const reason = err instanceof Error ? err.message : String(err);
+        const msg = `端点 ${targetBase} 探测失败：${reason}`;
+        setConnProbeResult({ ok: false, text: msg });
+        pushToast(msg, 'warn');
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const msg =
+        providerKeyId === 'ollama'
+          ? `无法连接 Ollama (${targetBase})：${reason}。请确认本地 Ollama 服务已启动。`
+          : `连接探测失败：${reason}`;
+      setConnProbeResult({ ok: false, text: msg });
+      pushToast(msg, 'warn');
+    } finally {
+      setTestingConn(false);
     }
+  };
+
+  const handleSaveSyncEndpoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = syncEndpointDraft.trim();
+    if (trimmed && !/^https?:\/\/.+/i.test(trimmed)) {
+      pushToast('同步服务器地址须为有效的 http(s):// URL', 'warn');
+      return;
+    }
+    await updateSettings({ sync_endpoint: trimmed || null });
+    pushToast(trimmed ? '已保存远端同步服务器地址' : '已清除远端同步地址（仅本地快照）', 'ok');
   };
 
   return (
     <div className="settings-wrap">
+      {/* Appearance & Theme */}
+      <div className="settings-section">
+        <div className="settings-head">
+          <span>外观与主题</span>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-title">界面外观主题</div>
+            <div className="setting-sub">
+              支持浅色、深色或自动跟随系统深浅外观变化
+            </div>
+          </div>
+          <div className="seg-control" role="radiogroup" aria-label="外观主题选择">
+            {THEME_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`seg-btn${themePreference === opt.id ? ' active' : ''}`}
+                onClick={() => setThemePreference(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* Multi-device E2EE Sync */}
       <div className="settings-section">
         <div className="settings-head">
@@ -163,6 +405,28 @@ export const SettingsView: React.FC = () => {
           </button>
         </div>
 
+        <div className="setting-row">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="setting-title">远端同步端点 (Sync Endpoint)</div>
+            <div className="setting-sub">
+              点击「立即同步」会生成本地加密 <span className="mono">.otsync</span>{' '}
+              快照；若填写了 <span className="mono">https://</span> 端点则同步推送密文信封。
+            </div>
+          </div>
+          <form className="secret-input-row" onSubmit={handleSaveSyncEndpoint}>
+            <input
+              type="text"
+              className="secret-input"
+              placeholder="https://sync.example.com/v1 (可选)"
+              value={syncEndpointDraft}
+              onChange={(e) => setSyncEndpointDraft(e.target.value)}
+            />
+            <button type="submit" className="btn btn-ghost">
+              <span>保存</span>
+            </button>
+          </form>
+        </div>
+
         {devices.map((d) => (
           <div key={d.device_id} className="setting-row">
             <div>
@@ -179,7 +443,7 @@ export const SettingsView: React.FC = () => {
               </div>
             </div>
             <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              {d.is_current ? '实时同步' : formatRelTime(d.last_sync_at)}
+              {d.is_current ? '当前设备' : formatRelTime(d.last_sync_at)}
             </span>
           </div>
         ))}
@@ -203,7 +467,9 @@ export const SettingsView: React.FC = () => {
             <div key={sub.id} className="setting-row">
               <div style={{ minWidth: 0, paddingRight: 12 }}>
                 <div className="setting-title">{sub.name}</div>
-                <div className="setting-sub mono">{sub.url_masked}</div>
+                <div className="setting-sub mono" title="完整订阅链接已脱敏并加密保护">
+                  {sub.url_masked}
+                </div>
               </div>
               <div
                 style={{
@@ -222,16 +488,6 @@ export const SettingsView: React.FC = () => {
                 >
                   {sub.node_count} 个节点 ({formatRelTime(sub.updated_at)})
                 </span>
-                <button
-                  type="button"
-                  className="table-action-btn"
-                  title="复制订阅链接"
-                  onClick={() =>
-                    void handleCopySubUrl(sub.name, sub.url_masked)
-                  }
-                >
-                  <Copy size={12} />
-                </button>
                 <button
                   type="button"
                   className="table-action-btn"
@@ -264,7 +520,31 @@ export const SettingsView: React.FC = () => {
       <div className="settings-section">
         <div className="settings-head">
           <span>AI 运维引擎与安全边界</span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={testingConn}
+            onClick={() => void handleTestProviderConnection()}
+          >
+            <Activity size={12} />
+            <span>
+              {testingConn
+                ? '探测中...'
+                : providerKeyId === 'ollama'
+                  ? '探测 Ollama'
+                  : '测试连接'}
+            </span>
+          </button>
         </div>
+
+        {connProbeResult && (
+          <div
+            className={`conn-probe-banner ${connProbeResult.ok ? 'ok' : 'warn'}`}
+          >
+            {connProbeResult.text}
+          </div>
+        )}
+
         <div className="setting-row">
           <div>
             <div className="setting-title">默认推理模型</div>
@@ -308,7 +588,7 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div>
               <div className="setting-title">
-                模型 API Key（系统钥匙串只写不回显）
+                {providerHint.label} API Key（系统钥匙串只写不回显）
                 {hasModelKey && (
                   <span className="audit-badge ok" style={{ marginLeft: 8 }}>
                     Keyring 已配置
@@ -339,111 +619,91 @@ export const SettingsView: React.FC = () => {
           </div>
         )}
 
-        {(providerKeyId === 'openai' || providerKeyId === 'ollama') && (
-          <>
-            <div className="setting-row">
-              <div>
-                <div className="setting-title">
-                  {providerKeyId === 'openai'
-                    ? 'OpenAI 兼容接口地址 (Base URL)'
-                    : 'Ollama 服务地址'}
-                  {settings?.configured_secrets?.[
-                    providerKeyId === 'openai'
-                      ? 'ai_key:openai_base_url'
-                      : 'ai_key:ollama_url'
-                  ] && (
-                    <span className="audit-badge ok" style={{ marginLeft: 8 }}>
-                      已自定义
-                    </span>
-                  )}
-                </div>
-                <div className="setting-sub">
-                  {providerKeyId === 'openai'
-                    ? '支持 OpenAI、DeepSeek、OneAPI / NewAPI 等兼容端点'
-                    : '默认 http://127.0.0.1:11434'}
-                </div>
-              </div>
-              <form
-                className="secret-input-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSaveProviderConfig(
-                    providerKeyId === 'openai' ? 'openai_base_url' : 'ollama_url',
-                    endpointDraft,
-                    () => setEndpointDraft('')
-                  );
-                }}
-              >
-                <input
-                  type="text"
-                  className="secret-input"
-                  placeholder={
-                    providerKeyId === 'openai'
-                      ? 'https://api.openai.com/v1'
-                      : 'http://127.0.0.1:11434'
-                  }
-                  value={endpointDraft}
-                  onChange={(e) => setEndpointDraft(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-ghost"
-                  disabled={!endpointDraft.trim() || savingSecret}
-                >
-                  <span>保存</span>
-                </button>
-              </form>
+        <div className="setting-row">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="setting-title">
+              {providerHint.label} 接口地址 (Base URL)
+              {hasSavedBaseUrl && (
+                <span className="audit-badge ok" style={{ marginLeft: 8 }}>
+                  已自定义
+                </span>
+              )}
             </div>
+            <div className="setting-sub">
+              {providerHint.baseUrlSub}
+              {savedBaseUrlEcho ? ` · 已保存: ${savedBaseUrlEcho}` : ''}
+            </div>
+          </div>
+          <form
+            className="secret-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveProviderField(
+                'baseUrl',
+                providerHint.baseUrlKey,
+                endpointDraft
+              );
+            }}
+          >
+            <input
+              type="text"
+              className="secret-input"
+              placeholder={providerHint.defaultBaseUrl}
+              value={endpointDraft}
+              onChange={(e) => setEndpointDraft(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="btn btn-ghost"
+              disabled={!endpointDraft.trim() || savingSecret}
+            >
+              <span>保存</span>
+            </button>
+          </form>
+        </div>
 
-            <div className="setting-row">
-              <div>
-                <div className="setting-title">
-                  自定义模型标识 (Model ID)
-                  {settings?.configured_secrets?.[
-                    providerKeyId === 'openai'
-                      ? 'ai_key:openai_model'
-                      : 'ai_key:ollama_model'
-                  ] && (
-                    <span className="audit-badge ok" style={{ marginLeft: 8 }}>
-                      已自定义
-                    </span>
-                  )}
-                </div>
-                <div className="setting-sub">
-                  {providerKeyId === 'openai'
-                    ? '默认 gpt-4o，可改为 deepseek-chat、gpt-4.1 等'
-                    : '默认 qwen2.5:14b'}
-                </div>
-              </div>
-              <form
-                className="secret-input-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSaveProviderConfig(
-                    providerKeyId === 'openai' ? 'openai_model' : 'ollama_model',
-                    customModelDraft,
-                    () => setCustomModelDraft('')
-                  );
-                }}
-              >
-                <input
-                  type="text"
-                  className="secret-input"
-                  placeholder={providerKeyId === 'openai' ? 'gpt-4o' : 'qwen2.5:14b'}
-                  value={customModelDraft}
-                  onChange={(e) => setCustomModelDraft(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-ghost"
-                  disabled={!customModelDraft.trim() || savingSecret}
-                >
-                  <span>保存</span>
-                </button>
-              </form>
+        <div className="setting-row">
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="setting-title">
+              {providerHint.label} 模型标识 (Model ID)
+              {hasSavedModel && (
+                <span className="audit-badge ok" style={{ marginLeft: 8 }}>
+                  已自定义
+                </span>
+              )}
             </div>
-          </>
-        )}
+            <div className="setting-sub">
+              {providerHint.modelSub}
+              {savedModelEcho ? ` · 已保存: ${savedModelEcho}` : ''}
+            </div>
+          </div>
+          <form
+            className="secret-input-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveProviderField(
+                'modelId',
+                providerHint.modelKey,
+                customModelDraft
+              );
+            }}
+          >
+            <input
+              type="text"
+              className="secret-input"
+              placeholder={providerHint.defaultModel}
+              value={customModelDraft}
+              onChange={(e) => setCustomModelDraft(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="btn btn-ghost"
+              disabled={!customModelDraft.trim() || savingSecret}
+            >
+              <span>保存</span>
+            </button>
+          </form>
+        </div>
 
         <div className="setting-row">
           <div>
@@ -528,7 +788,8 @@ export const SettingsView: React.FC = () => {
         <div className="setting-row">
           <div>
             <div className="setting-title">
-              守护进程退出策略（{settings?.keepalive_on_exit ? 'Mode B 常驻' : 'Mode A 安全回滚'}）
+              守护进程退出策略（
+              {settings?.keepalive_on_exit ? 'Mode B 常驻' : 'Mode A 安全回滚'}）
             </div>
             <div className="setting-sub">
               Mode A 退出/崩溃自动还原系统网络；Mode B 最小化到托盘后保持后台接管
@@ -580,6 +841,7 @@ export const SettingsView: React.FC = () => {
           <table className="audit-table">
             <thead>
               <tr>
+                <th style={{ width: 26 }} />
                 <th>时间</th>
                 <th>主机</th>
                 <th>分级</th>
@@ -592,39 +854,88 @@ export const SettingsView: React.FC = () => {
               {auditLogs.length > 0 ? (
                 auditLogs.map((log) => {
                   const rMeta = riskBadgeMeta(log.risk_level);
+                  const isExpanded = expandedAuditId === log.id;
                   return (
-                    <tr key={log.id}>
-                      <td className="mono tabular">
-                        {formatTimeClock(log.created_at)}
-                      </td>
-                      <td>{log.server_name}</td>
-                      <td>
-                        <span className={`audit-badge ${rMeta.cls}`}>
-                          {rMeta.label}
-                        </span>
-                      </td>
-                      <td>{decisionLabel(log.approval_decision)}</td>
-                      <td>
-                        <div className="audit-cmd" title={log.command_text}>
-                          {log.command_text}
-                        </div>
-                        <div
-                          className="mono"
-                          style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}
-                        >
-                          sha256:{log.command_sha256.slice(0, 12)}
-                        </div>
-                      </td>
-                      <td className="mono tabular">
-                        {log.exit_code !== null ? log.exit_code : '--'}
-                      </td>
-                    </tr>
+                    <React.Fragment key={log.id}>
+                      <tr
+                        className="audit-row-clickable"
+                        onClick={() =>
+                          setExpandedAuditId((cur) =>
+                            cur === log.id ? null : log.id
+                          )
+                        }
+                      >
+                        <td style={{ paddingRight: 0 }}>
+                          {isExpanded ? (
+                            <ChevronDown size={13} />
+                          ) : (
+                            <ChevronRight size={13} />
+                          )}
+                        </td>
+                        <td className="mono tabular">
+                          {formatTimeClock(log.created_at)}
+                        </td>
+                        <td>{log.server_name}</td>
+                        <td>
+                          <span className={`audit-badge ${rMeta.cls}`}>
+                            {rMeta.label}
+                          </span>
+                        </td>
+                        <td>{decisionLabel(log.approval_decision)}</td>
+                        <td>
+                          <div className="audit-cmd" title={log.command_text}>
+                            {log.command_text}
+                          </div>
+                          <div
+                            className="mono"
+                            style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}
+                          >
+                            sha256:{log.command_sha256.slice(0, 12)}
+                          </div>
+                        </td>
+                        <td className="mono tabular">
+                          {log.exit_code !== null ? log.exit_code : '--'}
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="audit-detail-row">
+                          <td colSpan={7}>
+                            <div className="audit-detail-box">
+                              <div className="audit-detail-meta">
+                                <span>模型: {log.model_used}</span>
+                                <span>
+                                  耗时:{' '}
+                                  {log.duration_ms !== null
+                                    ? `${log.duration_ms} ms`
+                                    : '--'}
+                                </span>
+                                <span className="mono">
+                                  完整 SHA-256: {log.command_sha256}
+                                </span>
+                              </div>
+                              <div className="audit-detail-block">
+                                <div className="audit-detail-label">执行命令</div>
+                                <pre className="audit-detail-pre">
+                                  {log.command_text}
+                                </pre>
+                              </div>
+                              <div className="audit-detail-block">
+                                <div className="audit-detail-label">输出摘要</div>
+                                <pre className="audit-detail-pre">
+                                  {log.output_summary || '（无输出摘要）'}
+                                </pre>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })
               ) : (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     style={{
                       textAlign: 'center',
                       color: 'var(--ink-muted)',
@@ -640,18 +951,20 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Shortcuts & Demo Reset */}
+      {/* Shortcuts & Browser Preview Demo Reset */}
       <div className="settings-section">
         <div className="settings-head">
-          <span>快捷键与演示重置</span>
-          <button
-            type="button"
-            className="btn btn-danger-ghost"
-            onClick={() => void resetDemo()}
-          >
-            <RotateCcw size={12} />
-            <span>重置演示数据</span>
-          </button>
+          <span>{isTauri ? '快捷键指南' : '快捷键与演示重置'}</span>
+          {!isTauri && (
+            <button
+              type="button"
+              className="btn btn-danger-ghost"
+              onClick={() => void resetDemo()}
+            >
+              <RotateCcw size={12} />
+              <span>重置演示数据</span>
+            </button>
+          )}
         </div>
         <div className="shortcut-grid">
           <div className="shortcut-item">

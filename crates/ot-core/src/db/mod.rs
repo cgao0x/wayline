@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -8,10 +8,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AiExecutionPlanDto, AiMessageDto, AiSessionDto, AppSettingsDto, ApprovalDecision, AuditLogDto,
-    HostScope, KnownHostEntry, ManagedServiceStatus, NewAuditLog, RouteNode, RouteRecord,
-    RouteSource, RoutingMode, RuleKind, ServerCredentialMeta, ServerOverview, SettingsPatch,
-    SshAuthMethod, SubscriptionInfo, SubscriptionRecord, SyncDeviceDto, SyncTombstone, ThemeMode,
-    TrafficPolicy, TrafficRuleDto,
+    HostScope, KnownHostEntry, ManagedServiceStatus, NewAuditLog, PlanStatus, RouteNode,
+    RouteRecord, RouteSource, RoutingMode, RuleKind, ServerCredentialMeta, ServerOverview,
+    ServerRecord, SettingsPatch, SshAuthMethod, SubscriptionInfo, SubscriptionRecord,
+    SyncDeviceDto, SyncTombstone, ThemeMode, TrafficPolicy, TrafficRuleDto,
 };
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
@@ -66,6 +66,7 @@ impl Database {
              PRAGMA temp_store = MEMORY;",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
+        Self::migrate_schema(&conn)?;
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -74,6 +75,44 @@ impl Database {
         };
         db.seed_defaults_if_empty()?;
         Ok(db)
+    }
+
+    fn table_columns(conn: &Connection, table: &str) -> AppResult<HashSet<String>> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let cols = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(cols)
+    }
+
+    fn migrate_schema(conn: &Connection) -> AppResult<()> {
+        let settings_cols = Self::table_columns(conn, "app_settings")?;
+        if !settings_cols.contains("keepalive_on_exit") {
+            conn.execute(
+                "ALTER TABLE app_settings ADD COLUMN keepalive_on_exit INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+
+        let server_cols = Self::table_columns(conn, "servers")?;
+        let server_migrations = [
+            ("mem_used_mb", "INTEGER NOT NULL DEFAULT 0"),
+            ("mem_total_mb", "INTEGER NOT NULL DEFAULT 0"),
+            ("disk_used_gb", "INTEGER NOT NULL DEFAULT 0"),
+            ("disk_total_gb", "INTEGER NOT NULL DEFAULT 0"),
+            ("load_1m", "REAL NOT NULL DEFAULT 0"),
+            ("uptime_days", "INTEGER NOT NULL DEFAULT 0"),
+            ("services_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ];
+        for (col, def) in server_migrations {
+            if !server_cols.contains(col) {
+                conn.execute(
+                    &format!("ALTER TABLE servers ADD COLUMN {col} {def}"),
+                    [],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn lock_conn(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
@@ -104,8 +143,8 @@ impl Database {
                 "INSERT INTO app_settings (
                     id, theme, routing_mode, active_route_id, ai_model,
                     require_approval, readonly_auto, tun_mode, auto_failover,
-                    auto_launch, sidecar_width, sync_endpoint, updated_at
-                ) VALUES (1, 'system', 'smart_split', NULL, 'Gemini 2.5 Pro', 1, 1, 0, 1, 0, 356, NULL, ?1)",
+                    keepalive_on_exit, auto_launch, sidecar_width, sync_endpoint, updated_at
+                ) VALUES (1, 'system', 'smart_split', NULL, 'Gemini 2.5 Pro', 1, 1, 0, 1, 0, 0, 356, NULL, ?1)",
                 params![now],
             )?;
         }
@@ -224,8 +263,8 @@ impl Database {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT theme, routing_mode, active_route_id, ai_model, require_approval,
-                    readonly_auto, tun_mode, auto_failover, auto_launch, sidecar_width,
-                    sync_endpoint, updated_at
+                    readonly_auto, tun_mode, auto_failover, keepalive_on_exit,
+                    auto_launch, sidecar_width, sync_endpoint, updated_at
              FROM app_settings WHERE id = 1",
             [],
             |row| {
@@ -241,10 +280,11 @@ impl Database {
                     readonly_auto: row.get::<_, i64>(5)? != 0,
                     tun_mode: row.get::<_, i64>(6)? != 0,
                     auto_failover: row.get::<_, i64>(7)? != 0,
-                    auto_launch: row.get::<_, i64>(8)? != 0,
-                    sidecar_width: row.get::<_, u16>(9)?,
-                    sync_endpoint: row.get(10)?,
-                    updated_at: row.get(11)?,
+                    keepalive_on_exit: row.get::<_, i64>(8)? != 0,
+                    auto_launch: row.get::<_, i64>(9)? != 0,
+                    sidecar_width: row.get::<_, u16>(10)?,
+                    sync_endpoint: row.get(11)?,
+                    updated_at: row.get(12)?,
                 })
             },
         )
@@ -277,6 +317,9 @@ impl Database {
         if let Some(v) = patch.auto_failover {
             current.auto_failover = v;
         }
+        if let Some(v) = patch.keepalive_on_exit {
+            current.keepalive_on_exit = v;
+        }
         if let Some(v) = patch.auto_launch {
             current.auto_launch = v;
         }
@@ -307,10 +350,11 @@ impl Database {
                 readonly_auto = ?6,
                 tun_mode = ?7,
                 auto_failover = ?8,
-                auto_launch = ?9,
-                sidecar_width = ?10,
-                sync_endpoint = ?11,
-                updated_at = ?12
+                keepalive_on_exit = ?9,
+                auto_launch = ?10,
+                sidecar_width = ?11,
+                sync_endpoint = ?12,
+                updated_at = ?13
              WHERE id = 1",
             params![
                 current.theme.as_db_str(),
@@ -321,6 +365,7 @@ impl Database {
                 i32::from(current.readonly_auto),
                 i32::from(current.tun_mode),
                 i32::from(current.auto_failover),
+                i32::from(current.keepalive_on_exit),
                 i32::from(current.auto_launch),
                 current.sidecar_width,
                 current.sync_endpoint,
@@ -451,6 +496,96 @@ impl Database {
         }
 
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Atomically replace all routes belonging to `sub_id`, removing stale routes
+    /// (recording tombstones) and upserting `new_routes`.
+    pub fn replace_subscription_routes(
+        &self,
+        sub_id: &str,
+        new_routes: &[RouteRecord],
+    ) -> AppResult<()> {
+        let now = Self::now_ts();
+        let new_ids: HashSet<&str> = new_routes.iter().map(|r| r.route.id.as_str()).collect();
+        let mut removed_ids = Vec::new();
+
+        {
+            let mut conn = self.lock_conn()?;
+            let tx = conn.transaction()?;
+
+            let existing_ids: Vec<String> = {
+                let mut stmt = tx.prepare("SELECT id FROM routes WHERE subscription_id = ?1")?;
+                let rows = stmt.query_map(params![sub_id], |r| r.get(0))?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+
+            for old_id in existing_ids {
+                if !new_ids.contains(old_id.as_str()) {
+                    tx.execute("DELETE FROM routes WHERE id = ?1", params![old_id])?;
+                    tx.execute(
+                        "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at)
+                         VALUES ('route', ?1, ?2)
+                         ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                        params![old_id, now],
+                    )?;
+                    removed_ids.push(old_id);
+                }
+            }
+
+            for rec in new_routes {
+                tx.execute(
+                    "INSERT INTO routes (
+                        id, name, short_name, source, subscription_id, server_id,
+                        protocol, scene, city, latency_ms, has_cf_fallback,
+                        proxy_ir_json, created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        short_name = excluded.short_name,
+                        source = excluded.source,
+                        subscription_id = excluded.subscription_id,
+                        server_id = excluded.server_id,
+                        protocol = excluded.protocol,
+                        scene = excluded.scene,
+                        city = excluded.city,
+                        latency_ms = excluded.latency_ms,
+                        has_cf_fallback = excluded.has_cf_fallback,
+                        proxy_ir_json = excluded.proxy_ir_json,
+                        updated_at = excluded.updated_at",
+                    params![
+                        rec.route.id,
+                        rec.route.name,
+                        rec.route.short_name,
+                        rec.route.source.as_db_str(),
+                        rec.route.subscription_id,
+                        rec.route.server_id,
+                        rec.route.protocol,
+                        rec.route.scene,
+                        rec.route.city,
+                        rec.route.latency_ms,
+                        i32::from(rec.route.has_cf_fallback),
+                        rec.proxy_ir_json,
+                        rec.created_at,
+                        rec.updated_at,
+                    ],
+                )?;
+                tx.execute(
+                    "DELETE FROM sync_tombstones WHERE entity_type = 'route' AND entity_id = ?1",
+                    params![rec.route.id],
+                )?;
+            }
+
+            tx.commit()?;
+        }
+
+        if !removed_ids.is_empty() {
+            if let Ok(mut guard) = self.active_paths.write() {
+                for rid in removed_ids {
+                    guard.remove(&rid);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -709,6 +844,16 @@ impl Database {
         Ok(())
     }
 
+    pub fn insert_custom_rule(&self, rule: &TrafficRuleDto) -> AppResult<()> {
+        if rule.name.trim().is_empty() || rule.match_pattern.trim().is_empty() {
+            return Err(AppError::ValidationError {
+                field: "match_pattern".to_string(),
+                reason: "rule name and match_pattern cannot be empty".to_string(),
+            });
+        }
+        self.upsert_rule(rule)
+    }
+
     // -----------------------------------------------------------------------
     // Servers & Known Hosts CRUD
     // -----------------------------------------------------------------------
@@ -723,24 +868,33 @@ impl Database {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, name, region, spec, host, port, username, os_name,
-                    last_cpu_pct, last_mem_pct, last_disk_pct, last_status
+                    last_cpu_pct, last_mem_pct, last_disk_pct, last_status,
+                    mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb,
+                    load_1m, uptime_days, services_json
              FROM servers ORDER BY created_at ASC",
         )?;
         let rows = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
             let cpu_pct: f32 = row.get::<_, f64>(8)? as f32;
-            let mem_pct: f64 = row.get(9)?;
-            let disk_pct: f64 = row.get(10)?;
+            let db_mem_used = row.get::<_, i64>(12)?.max(0) as u64;
+            let db_mem_total = row.get::<_, i64>(13)?.max(0) as u64;
+            let db_disk_used = row.get::<_, i64>(14)?.max(0) as u64;
+            let db_disk_total = row.get::<_, i64>(15)?.max(0) as u64;
+            let db_load_1m = row.get::<_, f64>(16)? as f32;
+            let db_uptime_days = row.get::<_, i64>(17)?.max(0) as u32;
+            let db_services_json: String = row.get(18)?;
             let extra = cache.get(&id);
 
-            let mem_total_mb = extra.map(|e| e.mem_total_mb).unwrap_or(4096);
-            let mem_used_mb = extra
-                .map(|e| e.mem_used_mb)
-                .unwrap_or_else(|| ((mem_total_mb as f64) * (mem_pct / 100.0)).round() as u64);
-            let disk_total_gb = extra.map(|e| e.disk_total_gb).unwrap_or(50);
-            let disk_used_gb = extra
-                .map(|e| e.disk_used_gb)
-                .unwrap_or_else(|| ((disk_total_gb as f64) * (disk_pct / 100.0)).round() as u64);
+            let mem_total_mb = extra.map(|e| e.mem_total_mb).unwrap_or(db_mem_total);
+            let mem_used_mb = extra.map(|e| e.mem_used_mb).unwrap_or(db_mem_used);
+            let disk_total_gb = extra.map(|e| e.disk_total_gb).unwrap_or(db_disk_total);
+            let disk_used_gb = extra.map(|e| e.disk_used_gb).unwrap_or(db_disk_used);
+            let load_1m = extra.map(|e| e.load_1m).unwrap_or(db_load_1m);
+            let uptime_days = extra.map(|e| e.uptime_days).unwrap_or(db_uptime_days);
+            let services = extra.map(|e| e.services.clone()).unwrap_or_else(|| {
+                serde_json::from_str::<Vec<ManagedServiceStatus>>(&db_services_json)
+                    .unwrap_or_default()
+            });
 
             Ok(ServerOverview {
                 id,
@@ -756,13 +910,117 @@ impl Database {
                 mem_total_mb,
                 disk_used_gb,
                 disk_total_gb,
-                load_1m: extra.map(|e| e.load_1m).unwrap_or(cpu_pct / 100.0),
-                uptime_days: extra.map(|e| e.uptime_days).unwrap_or(1),
+                load_1m,
+                uptime_days,
                 status: row.get(11)?,
-                services: extra.map(|e| e.services.clone()).unwrap_or_default(),
+                services,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn list_server_records(&self) -> AppResult<Vec<ServerRecord>> {
+        let overviews = self.list_servers()?;
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, auth_method, key_ref_id, created_at, updated_at FROM servers ORDER BY created_at ASC",
+        )?;
+        let meta_rows: HashMap<String, (SshAuthMethod, i64, i64)> = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                let method_str: String = row.get(1)?;
+                let key_ref_id: Option<String> = row.get(2)?;
+                let auth_method = match method_str.as_str() {
+                    "managed_ed25519" => SshAuthMethod::ManagedEd25519 {
+                        key_ref_id: key_ref_id.unwrap_or_default(),
+                    },
+                    "password" => SshAuthMethod::Password {
+                        key_ref_id: key_ref_id.unwrap_or_default(),
+                    },
+                    _ => SshAuthMethod::SshAgent,
+                };
+                Ok((id, (auth_method, row.get(3)?, row.get(4)?)))
+            })?
+            .collect::<Result<HashMap<_, _>, _>>()?;
+
+        let mut records = Vec::with_capacity(overviews.len());
+        for overview in overviews {
+            if let Some((auth_method, created_at, updated_at)) = meta_rows.get(&overview.id) {
+                records.push(ServerRecord {
+                    overview,
+                    auth_method: auth_method.clone(),
+                    created_at: *created_at,
+                    updated_at: *updated_at,
+                });
+            }
+        }
+        Ok(records)
+    }
+
+    pub fn upsert_server_metadata(&self, rec: &ServerRecord) -> AppResult<()> {
+        let services_json = serde_json::to_string(&rec.overview.services)?;
+        let mem_pct = if rec.overview.mem_total_mb > 0 {
+            (rec.overview.mem_used_mb as f64 / rec.overview.mem_total_mb as f64) * 100.0
+        } else {
+            0.0
+        };
+        let disk_pct = if rec.overview.disk_total_gb > 0 {
+            (rec.overview.disk_used_gb as f64 / rec.overview.disk_total_gb as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO servers (
+                id, name, region, spec, host, port, username, auth_method,
+                key_ref_id, os_name, last_cpu_pct, last_mem_pct, last_disk_pct,
+                last_status, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb,
+                load_1m, uptime_days, services_json, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                region = excluded.region,
+                spec = excluded.spec,
+                host = excluded.host,
+                port = excluded.port,
+                username = excluded.username,
+                auth_method = excluded.auth_method,
+                key_ref_id = excluded.key_ref_id,
+                os_name = excluded.os_name,
+                updated_at = excluded.updated_at
+            WHERE excluded.updated_at > servers.updated_at",
+            params![
+                rec.overview.id,
+                rec.overview.name,
+                rec.overview.region,
+                rec.overview.spec,
+                rec.overview.host,
+                rec.overview.port,
+                rec.overview.username,
+                rec.auth_method.as_db_str(),
+                rec.auth_method.key_ref_id(),
+                rec.overview.os_name,
+                rec.overview.cpu_pct as f64,
+                mem_pct,
+                disk_pct,
+                rec.overview.status,
+                i64::try_from(rec.overview.mem_used_mb).unwrap_or(i64::MAX),
+                i64::try_from(rec.overview.mem_total_mb).unwrap_or(i64::MAX),
+                i64::try_from(rec.overview.disk_used_gb).unwrap_or(i64::MAX),
+                i64::try_from(rec.overview.disk_total_gb).unwrap_or(i64::MAX),
+                rec.overview.load_1m as f64,
+                i64::from(rec.overview.uptime_days),
+                services_json,
+                rec.created_at,
+                rec.updated_at,
+            ],
+        )?;
+        conn.execute(
+            "DELETE FROM sync_tombstones WHERE entity_type = 'server' AND entity_id = ?1",
+            params![rec.overview.id],
+        )?;
+        Ok(())
     }
 
     pub fn get_server(&self, id: &str) -> AppResult<ServerOverview> {
@@ -826,12 +1084,14 @@ impl Database {
             0.0
         };
 
+        let services_json = serde_json::to_string(&overview.services)?;
         conn.execute(
             "INSERT INTO servers (
                 id, name, region, spec, host, port, username, auth_method,
                 key_ref_id, os_name, last_cpu_pct, last_mem_pct, last_disk_pct,
-                last_status, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
+                last_status, mem_used_mb, mem_total_mb, disk_used_gb, disk_total_gb,
+                load_1m, uptime_days, services_json, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?22)",
             params![
                 overview.id,
                 overview.name,
@@ -847,6 +1107,13 @@ impl Database {
                 mem_pct,
                 disk_pct,
                 overview.status,
+                i64::try_from(overview.mem_used_mb).unwrap_or(i64::MAX),
+                i64::try_from(overview.mem_total_mb).unwrap_or(i64::MAX),
+                i64::try_from(overview.disk_used_gb).unwrap_or(i64::MAX),
+                i64::try_from(overview.disk_total_gb).unwrap_or(i64::MAX),
+                overview.load_1m as f64,
+                i64::from(overview.uptime_days),
+                services_json,
                 now,
             ],
         )?;
@@ -876,6 +1143,65 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_server_info(
+        &self,
+        id: &str,
+        name: &str,
+        region: &str,
+        spec: &str,
+        host: &str,
+        port: u16,
+        username: &str,
+    ) -> AppResult<ServerOverview> {
+        let trimmed_name = name.trim();
+        let trimmed_host = host.trim();
+        let trimmed_user = username.trim();
+        if trimmed_name.is_empty() || trimmed_host.is_empty() || trimmed_user.is_empty() {
+            return Err(AppError::ValidationError {
+                field: "name".to_string(),
+                reason: "name, host, and username cannot be empty".to_string(),
+            });
+        }
+        if port == 0 {
+            return Err(AppError::ValidationError {
+                field: "port".to_string(),
+                reason: "port must be between 1 and 65535".to_string(),
+            });
+        }
+
+        let now = Self::now_ts();
+        {
+            let conn = self.lock_conn()?;
+            let affected = conn.execute(
+                "UPDATE servers SET
+                    name = ?1,
+                    region = ?2,
+                    spec = ?3,
+                    host = ?4,
+                    port = ?5,
+                    username = ?6,
+                    updated_at = ?7
+                 WHERE id = ?8",
+                params![
+                    trimmed_name,
+                    region.trim(),
+                    spec.trim(),
+                    trimmed_host,
+                    port,
+                    trimmed_user,
+                    now,
+                    id,
+                ],
+            )?;
+            if affected == 0 {
+                return Err(AppError::NotFound {
+                    resource: format!("server:{id}"),
+                });
+            }
+        }
+        self.get_server(id)
+    }
+
     pub fn update_server_telemetry(&self, overview: &ServerOverview) -> AppResult<()> {
         let now = Self::now_ts();
         let mem_pct = if overview.mem_total_mb > 0 {
@@ -888,6 +1214,7 @@ impl Database {
         } else {
             0.0
         };
+        let services_json = serde_json::to_string(&overview.services)?;
 
         {
             let conn = self.lock_conn()?;
@@ -898,14 +1225,28 @@ impl Database {
                     last_mem_pct = ?3,
                     last_disk_pct = ?4,
                     last_status = ?5,
-                    updated_at = ?6
-                 WHERE id = ?7",
+                    mem_used_mb = ?6,
+                    mem_total_mb = ?7,
+                    disk_used_gb = ?8,
+                    disk_total_gb = ?9,
+                    load_1m = ?10,
+                    uptime_days = ?11,
+                    services_json = ?12,
+                    updated_at = ?13
+                 WHERE id = ?14",
                 params![
                     overview.os_name,
                     overview.cpu_pct as f64,
                     mem_pct,
                     disk_pct,
                     overview.status,
+                    i64::try_from(overview.mem_used_mb).unwrap_or(i64::MAX),
+                    i64::try_from(overview.mem_total_mb).unwrap_or(i64::MAX),
+                    i64::try_from(overview.disk_used_gb).unwrap_or(i64::MAX),
+                    i64::try_from(overview.disk_total_gb).unwrap_or(i64::MAX),
+                    overview.load_1m as f64,
+                    i64::from(overview.uptime_days),
+                    services_json,
                     now,
                     overview.id,
                 ],
@@ -1007,6 +1348,41 @@ impl Database {
                 entry.first_seen_at,
                 entry.last_verified_at,
             ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_known_hosts_for_endpoint(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> AppResult<Vec<KnownHostEntry>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT host, port, algorithm, public_key_b64, sha256_fingerprint, first_seen_at, last_verified_at
+             FROM known_hosts
+             WHERE host = ?1 AND port = ?2
+             ORDER BY first_seen_at ASC, algorithm ASC",
+        )?;
+        let rows = stmt.query_map(params![host, port], |row| {
+            Ok(KnownHostEntry {
+                host: row.get(0)?,
+                port: row.get::<_, u16>(1)?,
+                algorithm: row.get(2)?,
+                public_key_b64: row.get(3)?,
+                sha256_fingerprint: row.get(4)?,
+                first_seen_at: row.get(5)?,
+                last_verified_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn delete_known_host(&self, host: &str, port: u16, algorithm: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM known_hosts WHERE host = ?1 AND port = ?2 AND algorithm = ?3",
+            params![host, port, algorithm],
         )?;
         Ok(())
     }
@@ -1141,6 +1517,35 @@ impl Database {
             params![plan_json, plan_id],
         )?;
         Ok(())
+    }
+
+    /// Mark stale `pending_approval` plans whose `expires_at <= now_ts` as `cancelled`.
+    pub fn expire_stale_pending_plans(&self, now_ts: i64) -> AppResult<usize> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        let candidates: Vec<(String, String)> = {
+            let mut stmt =
+                tx.prepare("SELECT id, plan_json FROM ai_messages WHERE plan_json IS NOT NULL")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        let mut updated_count = 0usize;
+        for (msg_id, raw_json) in candidates {
+            if let Ok(mut plan) = serde_json::from_str::<AiExecutionPlanDto>(&raw_json) {
+                if plan.status == PlanStatus::PendingApproval && plan.expires_at <= now_ts {
+                    plan.status = PlanStatus::Cancelled;
+                    let new_json = serde_json::to_string(&plan)?;
+                    tx.execute(
+                        "UPDATE ai_messages SET plan_json = ?1 WHERE id = ?2",
+                        params![new_json, msg_id],
+                    )?;
+                    updated_count += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(updated_count)
     }
 
     // -----------------------------------------------------------------------
@@ -1393,5 +1798,265 @@ mod tests {
         assert!(tombstones
             .iter()
             .any(|t| t.entity_type == "route" && t.entity_id == "r-test-1"));
+    }
+
+    #[test]
+    fn idempotent_migration_preserves_legacy_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE app_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                theme TEXT NOT NULL DEFAULT 'system',
+                routing_mode TEXT NOT NULL DEFAULT 'smart_split',
+                active_route_id TEXT,
+                ai_model TEXT NOT NULL DEFAULT 'Gemini 2.5 Pro',
+                require_approval INTEGER NOT NULL DEFAULT 1,
+                readonly_auto INTEGER NOT NULL DEFAULT 1,
+                tun_mode INTEGER NOT NULL DEFAULT 1,
+                auto_failover INTEGER NOT NULL DEFAULT 1,
+                auto_launch INTEGER NOT NULL DEFAULT 1,
+                sidecar_width INTEGER NOT NULL DEFAULT 356,
+                sync_endpoint TEXT,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT INTO app_settings VALUES (1, 'dark', 'ai_dedicated', 'r1', 'Claude 4', 1, 1, 0, 1, 0, 400, NULL, 1700000000);
+            CREATE TABLE servers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                region TEXT NOT NULL,
+                spec TEXT NOT NULL,
+                host TEXT NOT NULL,
+                port INTEGER NOT NULL DEFAULT 22,
+                username TEXT NOT NULL DEFAULT 'root',
+                auth_method TEXT NOT NULL,
+                key_ref_id TEXT,
+                os_name TEXT NOT NULL DEFAULT 'Linux',
+                last_cpu_pct REAL NOT NULL DEFAULT 0,
+                last_mem_pct REAL NOT NULL DEFAULT 0,
+                last_disk_pct REAL NOT NULL DEFAULT 0,
+                last_status TEXT NOT NULL DEFAULT 'unknown',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT INTO servers VALUES ('srv-legacy', 'legacy-vps', 'SG', '2C4G', '1.2.3.4', 22, 'ubuntu', 'ssh_agent', NULL, 'Ubuntu 24.04', 12.5, 40.0, 25.0, 'online', 1700000000, 1700000000);"
+        ).unwrap();
+
+        let db = Database::init_connection(conn).unwrap();
+        let settings = db.get_settings().unwrap();
+        assert_eq!(settings.theme, ThemeMode::Dark);
+        assert_eq!(settings.ai_model, "Claude 4");
+        assert!(!settings.keepalive_on_exit);
+
+        let updated = db
+            .update_settings(SettingsPatch {
+                keepalive_on_exit: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(updated.keepalive_on_exit);
+
+        let servers = db.list_servers().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].id, "srv-legacy");
+        assert_eq!(servers[0].name, "legacy-vps");
+    }
+
+    #[test]
+    fn telemetry_persists_without_cache_and_server_info_updates() {
+        let dir = std::env::temp_dir().join(format!("ot-core-test-{}", uuid::Uuid::new_v4()));
+        let db_path = dir.join("test.db");
+
+        {
+            let db = Database::open(&db_path).unwrap();
+            let srv = ServerOverview {
+                id: "srv-1".to_string(),
+                name: "Prod-HK".to_string(),
+                region: "HK".to_string(),
+                spec: "4C8G".to_string(),
+                host: "10.0.0.1".to_string(),
+                port: 2222,
+                username: "ops".to_string(),
+                os_name: "Debian 12".to_string(),
+                cpu_pct: 18.5,
+                mem_used_mb: 2048,
+                mem_total_mb: 8192,
+                disk_used_gb: 37,
+                disk_total_gb: 120,
+                load_1m: 0.42,
+                uptime_days: 45,
+                status: "online".to_string(),
+                services: vec![ManagedServiceStatus {
+                    name: "xray".to_string(),
+                    listen_port: "443".to_string(),
+                    uptime_label: "10d".to_string(),
+                    status: "active".to_string(),
+                    status_text: "running".to_string(),
+                }],
+            };
+            db.insert_server(&srv, &SshAuthMethod::SshAgent).unwrap();
+            db.update_server_telemetry(&srv).unwrap();
+        }
+
+        // Reopen fresh Database (empty telemetry_cache) -> must retain real values!
+        let db2 = Database::open(&db_path).unwrap();
+        let list = db2.list_servers().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].mem_used_mb, 2048);
+        assert_eq!(list[0].mem_total_mb, 8192);
+        assert_eq!(list[0].disk_used_gb, 37);
+        assert_eq!(list[0].disk_total_gb, 120);
+        assert!((list[0].load_1m - 0.42).abs() < 0.01);
+        assert_eq!(list[0].uptime_days, 45);
+        assert_eq!(list[0].services.len(), 1);
+        assert_eq!(list[0].services[0].name, "xray");
+
+        let renamed = db2
+            .update_server_info("srv-1", "Prod-HK-New", "HK-2", "8C16G", "10.0.0.2", 22, "root")
+            .unwrap();
+        assert_eq!(renamed.name, "Prod-HK-New");
+        assert_eq!(renamed.port, 22);
+        assert_eq!(renamed.mem_total_mb, 8192);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn known_hosts_replace_routes_expire_plans_and_custom_rule_work() {
+        let db = Database::open_in_memory().unwrap();
+
+        db.upsert_known_host(&KnownHostEntry {
+            host: "1.2.3.4".to_string(),
+            port: 22,
+            algorithm: "ssh-ed25519".to_string(),
+            public_key_b64: "AAA".to_string(),
+            sha256_fingerprint: "SHA256:aaa".to_string(),
+            first_seen_at: 100,
+            last_verified_at: 100,
+        })
+        .unwrap();
+        db.upsert_known_host(&KnownHostEntry {
+            host: "1.2.3.4".to_string(),
+            port: 22,
+            algorithm: "ecdsa-sha2-nistp256".to_string(),
+            public_key_b64: "BBB".to_string(),
+            sha256_fingerprint: "SHA256:bbb".to_string(),
+            first_seen_at: 101,
+            last_verified_at: 101,
+        })
+        .unwrap();
+        assert_eq!(db.list_known_hosts_for_endpoint("1.2.3.4", 22).unwrap().len(), 2);
+        db.delete_known_host("1.2.3.4", 22, "ecdsa-sha2-nistp256").unwrap();
+        assert_eq!(db.list_known_hosts_for_endpoint("1.2.3.4", 22).unwrap().len(), 1);
+
+        let sub = SubscriptionRecord {
+            info: SubscriptionInfo {
+                id: "sub-r".to_string(),
+                name: "Sub R".to_string(),
+                url_masked: "https://example.com".to_string(),
+                preferred_proto: "VLESS".to_string(),
+                node_count: 2,
+                updated_at: 100,
+            },
+            url_key_ref: "sub_url:sub-r".to_string(),
+            etag: None,
+            created_at: 100,
+        };
+        db.upsert_subscription(&sub).unwrap();
+        let make_route = |id: &str, name: &str| RouteRecord {
+            route: RouteNode {
+                id: id.to_string(),
+                name: name.to_string(),
+                short_name: name.to_string(),
+                source: RouteSource::Subscription,
+                subscription_id: Some("sub-r".to_string()),
+                server_id: None,
+                protocol: "VLESS".to_string(),
+                scene: "Custom".to_string(),
+                city: "SG".to_string(),
+                latency_ms: None,
+                has_cf_fallback: false,
+                active_path: None,
+            },
+            proxy_ir_json: "{}".to_string(),
+            created_at: 100,
+            updated_at: 100,
+        };
+        db.replace_subscription_routes("sub-r", &[make_route("r1", "N1"), make_route("r2", "N2")])
+            .unwrap();
+        assert_eq!(db.list_routes().unwrap().len(), 2);
+
+        db.replace_subscription_routes("sub-r", &[make_route("r2", "N2-upd"), make_route("r3", "N3")])
+            .unwrap();
+        let routes = db.list_routes().unwrap();
+        assert_eq!(routes.len(), 2);
+        assert!(!routes.iter().any(|r| r.id == "r1"));
+        assert!(routes.iter().any(|r| r.id == "r2" && r.name == "N2-upd"));
+        assert!(routes.iter().any(|r| r.id == "r3"));
+
+        // Custom rule
+        db.insert_custom_rule(&TrafficRuleDto {
+            id: "rule-custom-1".to_string(),
+            kind: RuleKind::DomainOverride,
+            name: "Custom Rule".to_string(),
+            description: "desc".to_string(),
+            match_pattern: "DOMAIN-SUFFIX,example.org".to_string(),
+            policy: TrafficPolicy::Direct,
+            enabled: true,
+            priority: 15,
+            updated_at: 200,
+        })
+        .unwrap();
+        assert!(db.list_rules().unwrap().iter().any(|r| r.id == "rule-custom-1"));
+
+        // Expire stale pending plans
+        let expired_plan = AiExecutionPlanDto {
+            plan_id: "plan-old".to_string(),
+            title: "old".to_string(),
+            scope: HostScope::All,
+            target_host_names: vec![],
+            command: "uptime".to_string(),
+            command_sha256: "h1".to_string(),
+            risk: RiskLevel::ReadOnly,
+            ast_summary: vec![],
+            status: PlanStatus::PendingApproval,
+            expires_at: 500,
+            logs: vec![],
+        };
+        let active_plan = AiExecutionPlanDto {
+            plan_id: "plan-new".to_string(),
+            expires_at: 2000,
+            ..expired_plan.clone()
+        };
+        db.append_ai_message(&AiMessageDto {
+            id: "msg-old".to_string(),
+            session_id: "sess-default".to_string(),
+            role: "assistant".to_string(),
+            content: "old".to_string(),
+            plan: Some(expired_plan),
+            created_at: 400,
+        })
+        .unwrap();
+        db.append_ai_message(&AiMessageDto {
+            id: "msg-new".to_string(),
+            session_id: "sess-default".to_string(),
+            role: "assistant".to_string(),
+            content: "new".to_string(),
+            plan: Some(active_plan),
+            created_at: 900,
+        })
+        .unwrap();
+
+        let expired_cnt = db.expire_stale_pending_plans(1000).unwrap();
+        assert_eq!(expired_cnt, 1);
+        let sessions = db.list_ai_sessions().unwrap();
+        let msgs = &sessions[0].messages;
+        assert_eq!(
+            msgs.iter().find(|m| m.id == "msg-old").unwrap().plan.as_ref().unwrap().status,
+            PlanStatus::Cancelled
+        );
+        assert_eq!(
+            msgs.iter().find(|m| m.id == "msg-new").unwrap().plan.as_ref().unwrap().status,
+            PlanStatus::PendingApproval
+        );
     }
 }

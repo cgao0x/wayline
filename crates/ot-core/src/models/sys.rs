@@ -41,6 +41,8 @@ pub struct AppSettingsDto {
     pub readonly_auto: bool,
     pub tun_mode: bool,
     pub auto_failover: bool,
+    #[serde(default)]
+    pub keepalive_on_exit: bool,
     pub auto_launch: bool,
     pub sidecar_width: u16,
     pub sync_endpoint: Option<String>,
@@ -57,6 +59,7 @@ pub struct SettingsPatch {
     pub readonly_auto: Option<bool>,
     pub tun_mode: Option<bool>,
     pub auto_failover: Option<bool>,
+    pub keepalive_on_exit: Option<bool>,
     pub auto_launch: Option<bool>,
     pub sidecar_width: Option<u16>,
     pub sync_endpoint: Option<Option<String>>,

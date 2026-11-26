@@ -6,6 +6,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import {
   type ActiveConnectionItem,
   type AddServerParams,
+  type AddTrafficRuleParams,
   type AiExecutionPlanDto,
   type AiMessageDto,
   type AiPlanLogEntry,
@@ -36,6 +37,7 @@ import {
   type TrafficPolicy,
   type TrafficRuleDto,
   type UnsubscribeFn,
+  type UpdateServerParams,
 } from '@/types/ipc';
 
 // -----------------------------------------------------------------------------
@@ -813,7 +815,7 @@ function createInitialSimState(): SimState {
             session_id: 'sess-default',
             role: 'assistant',
             content:
-              '已挂载云主机舰队。当前作用域 <strong>Tokyo-Edge-01</strong>（<code>xray-core</code> 与 <code>cloudflared</code> 正常）。你可以直接下达运维指令，<code>Mutation</code> 变更命令默认需 SHA-256 审批。',
+              '已挂载云端主机舰队。当前作用域 <strong>Tokyo-Edge-01</strong>（<code>xray-core</code> 与 <code>cloudflared</code> 正常）。你可以直接下达运维指令，<code>Mutation</code> 变更命令默认需 SHA-256 审批。',
             plan: null,
             created_at: t - 1800,
           },
@@ -874,7 +876,7 @@ function createInitialSimState(): SimState {
       sidecar_width: 356,
       sync_endpoint: 'https://sync.opentruth.internal/v1',
       configured_secrets: {
-        'ai_key:Gemini 2.5 Pro': true,
+        'ai_key:gemini': true,
       },
       sync_status: {
         last_sync_at: t - 120,
@@ -1069,7 +1071,10 @@ function executePtyCommand(pty: PtySessionState, srv: ServerOverview, rawCmd: st
 
   if (lower === 'exit' || lower === 'logout') {
     pty.connected = false;
-    emitPty(pty, `${ANSI.dim}Connection to ${srv.host} closed.${ANSI.reset}\r\n> `);
+    emitPty(
+      pty,
+      `${ANSI.dim}Connection to ${srv.host} closed.${ANSI.reset}\r\n[opentruth:ssh-closed]\r\n> `
+    );
     return;
   }
 
@@ -1472,6 +1477,10 @@ export async function net_set_connected(connected: boolean): Promise<NetworkSnap
     return invokeTauri<NetworkSnapshot>('net_set_connected', { connected });
   }
   sim.connected = connected;
+  if (connected && !sim.active_route_id && sim.routes.length > 0) {
+    sim.active_route_id = sim.routes[0].id;
+    sim.settings.active_route_id = sim.active_route_id;
+  }
   return buildNetworkSnapshot();
 }
 
@@ -1549,6 +1558,140 @@ export async function net_benchmark_routes(
   });
 }
 
+function guessCityFromLabel(label: string): string {
+  const lower = label.toLowerCase();
+  if (lower.includes('tokyo') || lower.includes('jp') || label.includes('日本') || label.includes('东京')) return '东京';
+  if (lower.includes('osaka') || label.includes('大阪')) return '大阪';
+  if (lower.includes('singapore') || lower.includes('sg') || label.includes('新加坡')) return '新加坡';
+  if (lower.includes('hong kong') || lower.includes('hk') || label.includes('香港')) return '香港';
+  if (lower.includes('taipei') || lower.includes('tw') || label.includes('台湾') || label.includes('台北')) return '台北';
+  if (lower.includes('us') || lower.includes('san jose') || lower.includes('la') || label.includes('美国')) return '美国';
+  if (lower.includes('de') || lower.includes('frankfurt') || label.includes('德国')) return '法兰克福';
+  return '全球';
+}
+
+function parseNodeUriForPreview(uri: string, fallbackIdx: number): { name: string; protocol: string; city: string } | null {
+  const line = uri.trim();
+  const lower = line.toLowerCase();
+  const hashIdx = line.indexOf('#');
+  let rawFragment = '';
+  if (hashIdx >= 0) {
+    try {
+      rawFragment = decodeURIComponent(line.slice(hashIdx + 1).trim());
+    } catch {
+      rawFragment = line.slice(hashIdx + 1).trim();
+    }
+  }
+
+  if (lower.startsWith('vless://')) {
+    const protocol = lower.includes('security=reality') ? 'VLESS Reality' : 'VLESS';
+    const name = rawFragment || `VLESS 节点 #${fallbackIdx}`;
+    return { name, protocol, city: guessCityFromLabel(name) };
+  }
+  if (lower.startsWith('vmess://')) {
+    let name = rawFragment;
+    if (!name && !line.includes('@')) {
+      try {
+        const b64 = line.slice(8, hashIdx >= 0 ? hashIdx : undefined).trim();
+        const json = JSON.parse(decodeBase64Utf8(b64)) as { ps?: string; add?: string };
+        name = json.ps?.trim() || json.add?.trim() || '';
+      } catch {
+        // ignore invalid base64
+      }
+    }
+    const finalName = name || `VMess 节点 #${fallbackIdx}`;
+    return { name: finalName, protocol: 'VMess', city: guessCityFromLabel(finalName) };
+  }
+  if (lower.startsWith('trojan://')) {
+    const name = rawFragment || `Trojan 节点 #${fallbackIdx}`;
+    return { name, protocol: 'Trojan TLS', city: guessCityFromLabel(name) };
+  }
+  if (lower.startsWith('ss://')) {
+    const name = rawFragment || `SS 节点 #${fallbackIdx}`;
+    return { name, protocol: 'Shadowsocks', city: guessCityFromLabel(name) };
+  }
+  if (lower.startsWith('hy2://') || lower.startsWith('hysteria2://')) {
+    const name = rawFragment || `Hysteria2 节点 #${fallbackIdx}`;
+    return { name, protocol: 'Hysteria2', city: guessCityFromLabel(name) };
+  }
+  return null;
+}
+
+function parseClashYamlForPreview(yamlText: string): Array<{ name: string; protocol: string; city: string }> {
+  const results: Array<{ name: string; protocol: string; city: string }> = [];
+  const lines = yamlText.split(/\r?\n/);
+  let inProxies = false;
+  let current: { name?: string; type?: string } | null = null;
+
+  const flush = () => {
+    if (current?.name) {
+      const t = (current.type || 'proxy').toLowerCase();
+      const protocol =
+        t === 'vless'
+          ? 'VLESS'
+          : t === 'vmess'
+            ? 'VMess'
+            : t === 'trojan'
+              ? 'Trojan TLS'
+              : t === 'ss'
+                ? 'Shadowsocks'
+                : t === 'hysteria2' || t === 'hy2'
+                  ? 'Hysteria2'
+                  : t.toUpperCase();
+      results.push({
+        name: current.name,
+        protocol,
+        city: guessCityFromLabel(current.name),
+      });
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (/^proxies\s*:/i.test(trimmed)) {
+      inProxies = true;
+      continue;
+    }
+    if (inProxies && /^[a-zA-Z0-9_-]+\s*:/.test(rawLine) && !rawLine.startsWith(' ') && !rawLine.startsWith('-')) {
+      flush();
+      current = null;
+      inProxies = false;
+      continue;
+    }
+    if (!inProxies) continue;
+
+    if (trimmed.startsWith('- ')) {
+      const rest = trimmed.slice(2).trim();
+      if (rest.startsWith('{') && rest.endsWith('}')) {
+        flush();
+        current = null;
+        const nameMatch = rest.match(/name\s*:\s*["']?([^,"'}]+)["']?/i);
+        const typeMatch = rest.match(/type\s*:\s*["']?([^,"'}]+)["']?/i);
+        if (nameMatch) {
+          current = { name: nameMatch[1].trim(), type: typeMatch?.[1]?.trim() };
+          flush();
+          current = null;
+        }
+        continue;
+      }
+      flush();
+      current = {};
+      const inlineName = rest.match(/^name\s*:\s*["']?(.+?)["']?$/i);
+      const inlineType = rest.match(/^type\s*:\s*["']?(.+?)["']?$/i);
+      if (inlineName) current.name = inlineName[1].trim();
+      if (inlineType) current.type = inlineType[1].trim();
+    } else if (current) {
+      const nameMatch = trimmed.match(/^name\s*:\s*["']?(.+?)["']?$/i);
+      const typeMatch = trimmed.match(/^type\s*:\s*["']?(.+?)["']?$/i);
+      if (nameMatch) current.name = nameMatch[1].trim();
+      if (typeMatch) current.type = typeMatch[1].trim();
+    }
+  }
+  flush();
+  return results;
+}
+
 export async function net_import_subscription(
   name: string,
   url: string,
@@ -1563,62 +1706,118 @@ export async function net_import_subscription(
   }
 
   const trimmedName = name.trim();
-  const trimmedUrl = url.trim();
+  const trimmedInput = url.trim();
   if (!trimmedName) {
     throwAppError({
       code: 'VALIDATION_ERROR',
       detail: { field: 'name', reason: '订阅名称不能为空' },
     });
   }
-  if (!/^https?:\/\/.+/i.test(trimmedUrl)) {
+  if (!trimmedInput) {
     throwAppError({
       code: 'SUBSCRIPTION_INVALID',
-      detail: { reason: '订阅地址必须为有效的 http(s):// URL' },
+      detail: { reason: '请输入 http(s):// 订阅地址，或粘贴节点 URI / Clash YAML' },
     });
   }
 
   const subId = `sub-${Date.now()}`;
-  const masked = trimmedUrl.replace(/([?&](?:token|key|auth)=)[^&]+/gi, '$1***');
   const proto = preferredProto || 'VLESS Reality';
+  const isHttpUrl = /^https?:\/\/[^\s]+$/i.test(trimmedInput);
+
+  if (isHttpUrl) {
+    const masked = trimmedInput.replace(/([?&](?:token|key|auth)=)[^&]+/gi, '$1***');
+    const sub: SubscriptionInfo = {
+      id: subId,
+      name: trimmedName,
+      url_masked: masked.includes('***') ? masked : `${masked.slice(0, 36)}***`,
+      preferred_proto: proto,
+      node_count: 2,
+      updated_at: nowSec(),
+    };
+    sim.subscriptions.push(sub);
+    sim.routes.push(
+      {
+        id: `r-${subId}-jp`,
+        name: `${trimmedName} · Osaka Edge`,
+        short_name: 'Osaka',
+        source: 'subscription',
+        subscription_id: subId,
+        server_id: null,
+        protocol: proto,
+        scene: '订阅优选节点',
+        city: '大阪',
+        latency_ms: 48,
+        has_cf_fallback: false,
+        active_path: 'primary',
+      },
+      {
+        id: `r-${subId}-tw`,
+        name: `${trimmedName} · Taipei BGP`,
+        short_name: 'Taipei',
+        source: 'subscription',
+        subscription_id: subId,
+        server_id: null,
+        protocol: proto,
+        scene: '低延迟流媒体',
+        city: '台北',
+        latency_ms: 54,
+        has_cf_fallback: false,
+        active_path: 'primary',
+      }
+    );
+    return buildNetworkSnapshot();
+  }
+
+  const uriLines = trimmedInput
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^(?:vless|vmess|trojan|ss|hy2|hysteria2):\/\//i.test(l));
+
+  const parsedNodes =
+    uriLines.length > 0
+      ? uriLines
+          .map((line, i) => parseNodeUriForPreview(line, i + 1))
+          .filter((n): n is NonNullable<typeof n> => n !== null)
+      : parseClashYamlForPreview(trimmedInput);
+
+  if (parsedNodes.length === 0) {
+    throwAppError({
+      code: 'SUBSCRIPTION_INVALID',
+      detail: {
+        reason:
+          '未识别到有效订阅链接（http/https）、节点 URI（vless/vmess/trojan/ss/hy2）或 Clash YAML proxies 配置',
+      },
+    });
+  }
+
   const sub: SubscriptionInfo = {
     id: subId,
     name: trimmedName,
-    url_masked: masked.includes('***') ? masked : `${masked.slice(0, 36)}***`,
+    url_masked:
+      uriLines.length > 0
+        ? `inline://uris (${parsedNodes.length} nodes)`
+        : `inline://clash-yaml (${parsedNodes.length} nodes)`,
     preferred_proto: proto,
-    node_count: 2,
+    node_count: parsedNodes.length,
     updated_at: nowSec(),
   };
   sim.subscriptions.push(sub);
-  sim.routes.push(
-    {
-      id: `r-${subId}-jp`,
-      name: `${trimmedName} · Osaka Edge`,
-      short_name: 'Osaka',
+  parsedNodes.forEach((node, idx) => {
+    sim.routes.push({
+      id: `r-${subId}-${idx + 1}`,
+      name: node.name,
+      short_name: node.name.slice(0, 12),
       source: 'subscription',
       subscription_id: subId,
       server_id: null,
-      protocol: proto,
-      scene: '订阅优选节点',
-      city: '大阪',
-      latency_ms: 48,
+      protocol: node.protocol,
+      scene: '手动导入节点',
+      city: node.city,
+      latency_ms: 45 + (idx % 6) * 18,
       has_cf_fallback: false,
       active_path: 'primary',
-    },
-    {
-      id: `r-${subId}-tw`,
-      name: `${trimmedName} · Taipei BGP`,
-      short_name: 'Taipei',
-      source: 'subscription',
-      subscription_id: subId,
-      server_id: null,
-      protocol: proto,
-      scene: '低延迟流媒体',
-      city: '台北',
-      latency_ms: 54,
-      has_cf_fallback: false,
-      active_path: 'primary',
-    }
-  );
+    });
+  });
   return buildNetworkSnapshot();
 }
 
@@ -1805,7 +2004,7 @@ export async function traffic_toggle_rule(
 ): Promise<TrafficRuleDto[]> {
   if (isTauriRuntime()) {
     await invokeTauri<void>('traffic_toggle_rule', { ruleId, enabled });
-    return invokeTauri<TrafficRuleDto[]>('traffic_list_rules').catch(() => deepClone(sim.rules));
+    return invokeTauri<TrafficRuleDto[]>('traffic_list_rules');
   }
   const rule = sim.rules.find((r) => r.id === ruleId);
   if (!rule) {
@@ -1814,6 +2013,44 @@ export async function traffic_toggle_rule(
   rule.enabled = enabled;
   rule.updated_at = nowSec();
   return deepClone(sim.rules);
+}
+
+export async function traffic_add_rule(
+  params: AddTrafficRuleParams
+): Promise<TrafficRuleDto> {
+  if (isTauriRuntime()) {
+    return invokeTauri<TrafficRuleDto>('traffic_add_rule', {
+      name: params.name,
+      description: params.description,
+      match_expr: params.match_expr,
+      policy: params.policy,
+    });
+  }
+  const trimmedName = params.name.trim();
+  const trimmedExpr = params.match_expr.trim();
+  if (!trimmedName || !trimmedExpr) {
+    throwAppError({
+      code: 'VALIDATION_ERROR',
+      detail: { field: 'match_expr', reason: '规则名称与匹配表达式不能为空' },
+    });
+  }
+  const upperExpr = trimmedExpr.toUpperCase();
+  const kind = upperExpr.startsWith('PROCESS-NAME')
+    ? 'process_override'
+    : 'domain_override';
+  const rule: TrafficRuleDto = {
+    id: `rule-${Date.now()}`,
+    kind,
+    name: trimmedName,
+    description: params.description.trim() || `自定义规则 (${trimmedExpr})`,
+    match_pattern: trimmedExpr,
+    policy: params.policy,
+    enabled: true,
+    priority: 15,
+    updated_at: nowSec(),
+  };
+  sim.rules.unshift(rule);
+  return deepClone(rule);
 }
 
 export async function traffic_run_diagnostics(
@@ -1984,6 +2221,44 @@ export async function ssh_add_server(params: AddServerParams): Promise<ServerOve
     ],
   };
   sim.servers.push(srv);
+  return deepClone(srv);
+}
+
+export async function ssh_update_server(
+  params: UpdateServerParams
+): Promise<ServerOverview> {
+  if (isTauriRuntime()) {
+    return invokeTauri<ServerOverview>('ssh_update_server', {
+      server_id: params.server_id,
+      name: params.name,
+      region: params.region,
+      spec: params.spec,
+      host: params.host,
+      port: params.port,
+      username: params.username,
+    });
+  }
+  const srv = sim.servers.find((s) => s.id === params.server_id);
+  if (!srv) {
+    throwAppError({ code: 'NOT_FOUND', detail: { resource: `server:${params.server_id}` } });
+  }
+  if (!params.name.trim() || !params.host.trim() || params.port < 1 || params.port > 65535) {
+    throwAppError({
+      code: 'VALIDATION_ERROR',
+      detail: { field: 'host', reason: '主机别名、地址或端口无效' },
+    });
+  }
+  srv.name = params.name.trim();
+  srv.region = params.region.trim() || srv.region;
+  srv.spec = params.spec.trim() || srv.spec;
+  srv.host = params.host.trim();
+  srv.port = params.port;
+  srv.username = params.username.trim() || 'root';
+  sim.routes.forEach((r) => {
+    if (r.server_id === srv.id) {
+      r.city = srv.region;
+    }
+  });
   return deepClone(srv);
 }
 
@@ -2728,10 +3003,12 @@ export const bridge = {
   traffic_override_policy,
   traffic_list_rules,
   traffic_toggle_rule,
+  traffic_add_rule,
   traffic_run_diagnostics,
   ssh_list_servers,
   ssh_verify_host_key,
   ssh_add_server,
+  ssh_update_server,
   ssh_remove_server,
   ssh_refresh_telemetry,
   ssh_reload_service,

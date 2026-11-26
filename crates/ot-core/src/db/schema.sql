@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     readonly_auto       INTEGER NOT NULL DEFAULT 1 CHECK (readonly_auto IN (0, 1)),
     tun_mode            INTEGER NOT NULL DEFAULT 1 CHECK (tun_mode IN (0, 1)),
     auto_failover       INTEGER NOT NULL DEFAULT 1 CHECK (auto_failover IN (0, 1)),
+    keepalive_on_exit   INTEGER NOT NULL DEFAULT 0 CHECK (keepalive_on_exit IN (0, 1)),
     auto_launch         INTEGER NOT NULL DEFAULT 1 CHECK (auto_launch IN (0, 1)),
     sidecar_width       INTEGER NOT NULL DEFAULT 356 CHECK (sidecar_width BETWEEN 280 AND 520),
     sync_endpoint       TEXT,
@@ -47,6 +48,13 @@ CREATE TABLE IF NOT EXISTS servers (
     last_mem_pct        REAL NOT NULL DEFAULT 0,
     last_disk_pct       REAL NOT NULL DEFAULT 0,
     last_status         TEXT NOT NULL DEFAULT 'unknown',
+    mem_used_mb         INTEGER NOT NULL DEFAULT 0,
+    mem_total_mb        INTEGER NOT NULL DEFAULT 0,
+    disk_used_gb        INTEGER NOT NULL DEFAULT 0,
+    disk_total_gb       INTEGER NOT NULL DEFAULT 0,
+    load_1m             REAL NOT NULL DEFAULT 0,
+    uptime_days         INTEGER NOT NULL DEFAULT 0,
+    services_json       TEXT NOT NULL DEFAULT '[]',
     created_at          INTEGER NOT NULL,
     updated_at          INTEGER NOT NULL
 );

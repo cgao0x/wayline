@@ -3,17 +3,23 @@
 // =============================================================================
 
 import { create } from 'zustand';
+import { listen } from '@tauri-apps/api/event';
 import { bridge, isTauriRuntime } from '@/api/bridge';
 import {
   type ActiveView,
   type AddServerParams,
+  type AddTrafficRuleParams,
+  type AiErrorInfo,
   type AiExecutionPlanDto,
+  type AiMessageDto,
   type AiPlanLogEntry,
   type AiSessionDto,
   type AiStreamEvent,
   AppErrorException,
   type AppSettingsDto,
   type AuditLogDto,
+  type DaemonCoreExitedEvent,
+  type DaemonFailoverEvent,
   type DeployStepEvent,
   type DiagStepEvent,
   formatAppError,
@@ -29,11 +35,100 @@ import {
   type SettingsPatch,
   type SyncStatusDto,
   type ThemeMode,
+  type ThemePreference,
   type TrafficFrame,
   type TrafficPolicy,
+  type TrafficPolicyChangedEvent,
   type TrafficRuleDto,
   type UnsubscribeFn,
+  type UpdateServerParams,
 } from '@/types/ipc';
+
+const DELETED_SESSIONS_KEY = 'opentruth:deleted_ai_sessions';
+
+function loadDeletedSessionIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_SESSIONS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDeletedSessionIds(ids: Set<string>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(DELETED_SESSIONS_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function resolveThemePreference(pref: ThemePreference): ThemeMode {
+  if (pref === 'dark') return 'dark';
+  if (pref === 'light') return 'light';
+  if (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  ) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+function mergeSettingsPreservingMeta(
+  prev: AppSettingsDto | null,
+  next: AppSettingsDto
+): AppSettingsDto {
+  return {
+    ...next,
+    configured_secrets:
+      next.configured_secrets ?? prev?.configured_secrets,
+    sync_status: next.sync_status ?? prev?.sync_status,
+  };
+}
+
+function buildAiErrorMessage(
+  sessionId: string,
+  reason: string,
+  retryPrompt: string,
+  retryAttachedCtx: string | null
+): AiMessageDto {
+  const lower = reason.toLowerCase();
+  const isOllama =
+    lower.includes('ollama') ||
+    lower.includes('11434') ||
+    lower.includes('connection refused');
+  const isKey =
+    !isOllama &&
+    (lower.includes('api key') ||
+      lower.includes('密钥') ||
+      lower.includes('401') ||
+      lower.includes('unauthorized') ||
+      lower.includes('ai_provider_error') ||
+      lower.includes('ai 模型调用失败'));
+
+  const errorInfo: AiErrorInfo = {
+    reason,
+    is_key_error: isKey,
+    is_ollama_error: isOllama,
+    retry_prompt: retryPrompt,
+    retry_attached_ctx: retryAttachedCtx,
+  };
+
+  return {
+    id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    session_id: sessionId,
+    role: 'system',
+    content: reason,
+    plan: null,
+    created_at: Math.floor(Date.now() / 1000),
+    error_info: errorInfo,
+  };
+}
 
 export type ToastTone = 'ok' | 'warn' | 'err' | 'info';
 
@@ -48,7 +143,7 @@ export interface TrafficHistory {
   upMbps: number[];
 }
 
-export type ModalKind = 'importSub' | 'addServer' | null;
+export type ModalKind = 'importSub' | 'addServer' | 'editServer' | 'deleteServer' | null;
 
 const INITIAL_DOWN_MBPS = [
   3.2, 3.8, 4.1, 3.9, 4.4, 5.1, 4.9, 5.4, 4.7, 4.3, 4.8, 5.2,
@@ -187,12 +282,15 @@ function applyStreamEventToSessions(
 export interface AppStoreState {
   // Shell & UI Preferences
   os: OsPlatform;
+  themePreference: ThemePreference;
   theme: ThemeMode;
   stageExpanded: boolean;
   activeView: ActiveView;
   aiOpen: boolean;
   commandPaletteOpen: boolean;
   activeModal: ModalKind;
+  editingServer: ServerOverview | null;
+  deletingServer: ServerOverview | null;
   toasts: ToastItem[];
   initialized: boolean;
 
@@ -206,7 +304,8 @@ export interface AppStoreState {
   servers: ServerOverview[];
   selectedServerId: string;
   serverSubTab: 'services' | 'shell';
-  reloadingHostId: string | null;
+  reloadingServiceKey: string | null;
+  refreshingServerId: string | null;
   activePtySessionId: string | null;
 
   // Traffic & Diagnostics
@@ -237,20 +336,25 @@ export interface AppStoreState {
 
   // Actions — UI
   setOs: (os: OsPlatform) => void;
+  setThemePreference: (pref: ThemePreference) => void;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
+  syncSystemTheme: () => void;
   toggleStageExpanded: () => void;
   setActiveView: (view: ActiveView) => void;
   setAiOpen: (open: boolean) => void;
   toggleAiOpen: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   openModal: (modal: ModalKind) => void;
+  openEditServerModal: (srv: ServerOverview) => void;
+  openDeleteServerModal: (srv: ServerOverview) => void;
   closeModal: () => void;
   pushToast: (text: string, tone?: ToastTone) => void;
   dismissToast: (id: string) => void;
 
-  // Actions — Bootstrap
+  // Actions — Bootstrap & Event Listeners
   bootstrap: () => Promise<void>;
+  initEventListeners: () => Promise<UnsubscribeFn>;
 
   // Actions — Network
   loadNetwork: () => Promise<void>;
@@ -274,6 +378,7 @@ export interface AppStoreState {
   setActivePtySessionId: (id: string | null) => void;
   verifyHostKey: (host: string, port: number) => Promise<HostKeyChallenge>;
   addServer: (params: AddServerParams) => Promise<ServerOverview>;
+  updateServer: (params: UpdateServerParams) => Promise<ServerOverview>;
   removeServer: (serverId: string) => Promise<void>;
   refreshServerTelemetry: (serverId: string) => Promise<void>;
   reloadServerService: (serverId: string, serviceName: string) => Promise<void>;
@@ -291,12 +396,15 @@ export interface AppStoreState {
   ) => Promise<void>;
   loadRules: () => Promise<void>;
   toggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
+  addTrafficRule: (params: AddTrafficRuleParams) => Promise<TrafficRuleDto>;
   setDiagOpen: (open: boolean) => void;
   runDiagnostics: () => Promise<void>;
 
   // Actions — AI
   loadAiSessions: () => Promise<void>;
   createNewAiSession: () => Promise<void>;
+  selectAiSession: (sessionId: string) => void;
+  deleteAiSession: (sessionId: string) => Promise<void>;
   setAiScope: (scope: HostScope) => void;
   setAiDraftPrompt: (text: string) => void;
   setAiAttachedTerminalCtx: (ctx: string | null) => void;
@@ -321,12 +429,15 @@ export interface AppStoreState {
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   os: detectInitialOs(),
+  themePreference: 'system',
   theme: 'light',
   stageExpanded: false,
   activeView: 'routes',
   aiOpen: true,
   commandPaletteOpen: false,
   activeModal: null,
+  editingServer: null,
+  deletingServer: null,
   toasts: [],
   initialized: false,
 
@@ -338,7 +449,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   servers: [],
   selectedServerId: isTauriRuntime() ? '' : 'srv-tokyo',
   serverSubTab: 'services',
-  reloadingHostId: null,
+  reloadingServiceKey: null,
+  refreshingServerId: null,
   activePtySessionId: null,
 
   trafficFrame: null,
@@ -373,14 +485,36 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setOs: (os) => set({ os }),
 
+  setThemePreference: (pref) => {
+    const resolved = resolveThemePreference(pref);
+    set((s) => ({
+      themePreference: pref,
+      theme: resolved,
+      settings: s.settings ? { ...s.settings, theme: pref } : s.settings,
+    }));
+    void bridge
+      .sys_update_settings({ theme: pref })
+      .then((updated) =>
+        set((s) => ({
+          settings: mergeSettingsPreservingMeta(s.settings, updated),
+        }))
+      )
+      .catch(() => undefined);
+  },
+
   setTheme: (theme) => {
-    set({ theme });
-    void bridge.sys_update_settings({ theme }).then((settings) => set({ settings })).catch(() => undefined);
+    get().setThemePreference(theme);
   },
 
   toggleTheme: () => {
     const next: ThemeMode = get().theme === 'dark' ? 'light' : 'dark';
-    get().setTheme(next);
+    get().setThemePreference(next);
+  },
+
+  syncSystemTheme: () => {
+    if (get().themePreference === 'system') {
+      set({ theme: resolveThemePreference('system') });
+    }
   },
 
   toggleStageExpanded: () => set((s) => ({ stageExpanded: !s.stageExpanded })),
@@ -395,12 +529,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   openModal: (activeModal) => set({ activeModal }),
 
-  closeModal: () => set({ activeModal: null }),
+  openEditServerModal: (srv) =>
+    set({ editingServer: srv, activeModal: 'editServer' }),
+
+  openDeleteServerModal: (srv) =>
+    set({ deletingServer: srv, activeModal: 'deleteServer' }),
+
+  closeModal: () =>
+    set({ activeModal: null, editingServer: null, deletingServer: null }),
 
   pushToast: (text, tone = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     set((s) => ({
-      toasts: [...s.toasts.slice(-3), { id, text, tone }],
+      toasts: [...s.toasts.slice(-1), { id, text, tone }],
     }));
     setTimeout(() => {
       get().dismissToast(id);
@@ -413,12 +554,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     })),
 
   // ---------------------------------------------------------------------------
-  // Bootstrap
+  // Bootstrap & Tauri Event Listeners
   // ---------------------------------------------------------------------------
 
   bootstrap: async () => {
     try {
-      const [network, servers, rules, sessions, settings, auditLogs] =
+      const [network, servers, rules, rawSessions, settings, auditLogs] =
         await Promise.all([
           bridge.net_get_snapshot(),
           bridge.ssh_list_servers(),
@@ -428,17 +569,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           bridge.sys_get_audit_logs(50, 0),
         ]);
 
-      const resolvedTheme: ThemeMode =
-        settings.theme === 'dark'
-          ? 'dark'
-          : settings.theme === 'light'
-            ? 'light'
-            : typeof window !== 'undefined' &&
-                window.matchMedia?.('(prefers-color-scheme: dark)').matches
-              ? 'dark'
-              : 'light';
+      const deletedIds = loadDeletedSessionIds();
+      const filteredSessions = rawSessions.filter((s) => !deletedIds.has(s.id));
+      const sessions =
+        filteredSessions.length > 0 ? filteredSessions : rawSessions;
+      const themePref: ThemePreference = settings.theme ?? 'system';
+      const resolvedTheme = resolveThemePreference(themePref);
 
-      set({
+      set((s) => ({
         network,
         servers,
         selectedServerId: servers[0]?.id ?? '',
@@ -450,14 +588,91 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           (servers[0]
             ? { type: 'single', server_id: servers[0].id }
             : { type: 'all' }),
-        settings,
+        settings: mergeSettingsPreservingMeta(s.settings, settings),
+        themePreference: themePref,
         theme: resolvedTheme,
         auditLogs,
         initialized: true,
-      });
+      }));
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
     }
+  },
+
+  initEventListeners: async () => {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+
+    const unlistenFns = await Promise.all([
+      listen<NetworkSnapshot>('net:snapshot-changed', (event) => {
+        set({ network: event.payload });
+      }),
+      listen<TrafficPolicyChangedEvent>('traffic:policy-changed', (event) => {
+        const { target_host, policy } = event.payload;
+        set((s) => ({
+          trafficFrame: s.trafficFrame
+            ? {
+                ...s.trafficFrame,
+                connections: s.trafficFrame.connections.map((c) =>
+                  c.target_host === target_host ? { ...c, policy } : c
+                ),
+              }
+            : null,
+        }));
+        void get().loadRules();
+      }),
+      listen<ServerOverview>('ssh:server-updated', (event) => {
+        const updated = event.payload;
+        set((s) => {
+          const exists = s.servers.some((srv) => srv.id === updated.id);
+          return {
+            servers: exists
+              ? s.servers.map((srv) => (srv.id === updated.id ? updated : srv))
+              : [...s.servers, updated],
+          };
+        });
+      }),
+      listen<AppSettingsDto>('sys:settings-changed', (event) => {
+        const next = event.payload;
+        const themePref: ThemePreference = next.theme ?? get().themePreference;
+        set((s) => ({
+          settings: mergeSettingsPreservingMeta(s.settings, next),
+          themePreference: themePref,
+          theme: resolveThemePreference(themePref),
+        }));
+      }),
+      listen<DaemonCoreExitedEvent>('daemon:core-exited', (event) => {
+        const { exit_code, restarting, attempt } = event.payload;
+        get().pushToast(
+          restarting
+            ? `代理内核异常退出 (code=${exit_code ?? '--'})，正在第 ${attempt} 次重启...`
+            : `代理内核已退出 (code=${exit_code ?? '--'})`,
+          restarting ? 'warn' : 'err'
+        );
+        void get().loadNetwork();
+      }),
+      listen<DaemonFailoverEvent>('daemon:failover', (event) => {
+        const { group, from, to } = event.payload;
+        get().pushToast(`线路故障切换 (${group}): ${from} → ${to}`, 'warn');
+        void get().loadNetwork();
+      }),
+      listen<AuditLogDto>('sys:audit-logged', (event) => {
+        const log = event.payload;
+        set((s) => {
+          if (s.auditLogs.some((item) => item.id === log.id)) {
+            return s;
+          }
+          return { auditLogs: [log, ...s.auditLogs].slice(0, 100) };
+        });
+      }),
+    ]);
+
+    return () => {
+      for (const unlisten of unlistenFns) {
+        unlisten();
+      }
+    };
   },
 
   // ---------------------------------------------------------------------------
@@ -622,6 +837,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  updateServer: async (params) => {
+    try {
+      const updated = await bridge.ssh_update_server(params);
+      set((s) => ({
+        servers: s.servers.map((srv) => (srv.id === updated.id ? updated : srv)),
+      }));
+      void get().loadNetwork();
+      get().pushToast(`已更新主机 ${updated.name}`, 'ok');
+      return updated;
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'err');
+      throw err;
+    }
+  },
+
   removeServer: async (serverId) => {
     try {
       await bridge.ssh_remove_server(serverId);
@@ -633,27 +863,32 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   refreshServerTelemetry: async (serverId) => {
+    set({ refreshingServerId: serverId });
     try {
       const updated = await bridge.ssh_refresh_telemetry(serverId);
       set((s) => ({
+        refreshingServerId: null,
         servers: s.servers.map((srv) => (srv.id === serverId ? updated : srv)),
       }));
+      get().pushToast(`已刷新 ${updated.name} 实时遥测`, 'ok');
     } catch (err) {
+      set({ refreshingServerId: null });
       get().pushToast(extractErrorMessage(err), 'err');
     }
   },
 
   reloadServerService: async (serverId, serviceName) => {
-    set({ reloadingHostId: serverId });
+    const key = `${serverId}:${serviceName}`;
+    set({ reloadingServiceKey: key });
     try {
       const updated = await bridge.ssh_reload_service(serverId, serviceName);
       set((s) => ({
-        reloadingHostId: null,
+        reloadingServiceKey: null,
         servers: s.servers.map((srv) => (srv.id === serverId ? updated : srv)),
       }));
       get().pushToast(`已完成 ${updated.name} (${serviceName}) 安全重载`, 'ok');
     } catch (err) {
-      set({ reloadingHostId: null });
+      set({ reloadingServiceKey: null });
       get().pushToast(extractErrorMessage(err), 'err');
     }
   },
@@ -734,6 +969,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  addTrafficRule: async (params) => {
+    try {
+      const rule = await bridge.traffic_add_rule(params);
+      await get().loadRules();
+      get().pushToast(`已添加分流规则「${rule.name}」`, 'ok');
+      return rule;
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'err');
+      throw err;
+    }
+  },
+
   setDiagOpen: (diagOpen) => set({ diagOpen }),
 
   runDiagnostics: async () => {
@@ -763,10 +1010,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   loadAiSessions: async () => {
     try {
-      const aiSessions = await bridge.ai_list_sessions();
+      const rawSessions = await bridge.ai_list_sessions();
+      const deletedIds = loadDeletedSessionIds();
+      const filtered = rawSessions.filter((s) => !deletedIds.has(s.id));
+      const aiSessions = filtered.length > 0 ? filtered : rawSessions;
       set({
         aiSessions,
-        activeSessionId: aiSessions[0]?.id ?? get().activeSessionId,
+        activeSessionId: aiSessions.some((s) => s.id === get().activeSessionId)
+          ? get().activeSessionId
+          : aiSessions[0]?.id ?? get().activeSessionId,
       });
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
@@ -784,6 +1036,39 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
     }
+  },
+
+  selectAiSession: (sessionId) => {
+    const target = get().aiSessions.find((s) => s.id === sessionId);
+    if (!target) return;
+    set({
+      activeSessionId: sessionId,
+      aiScope: target.default_scope ?? get().aiScope,
+    });
+  },
+
+  deleteAiSession: async (sessionId) => {
+    const remaining = get().aiSessions.filter((s) => s.id !== sessionId);
+    const deleted = loadDeletedSessionIds();
+    deleted.add(sessionId);
+    saveDeletedSessionIds(deleted);
+
+    if (remaining.length === 0) {
+      set({ aiSessions: [] });
+      await get().createNewAiSession();
+      get().pushToast('已删除历史会话并创建新会话', 'info');
+      return;
+    }
+
+    const nextActive =
+      get().activeSessionId === sessionId
+        ? remaining[0].id
+        : get().activeSessionId;
+    set({
+      aiSessions: remaining,
+      activeSessionId: nextActive,
+    });
+    get().pushToast('已移除历史会话', 'info');
   },
 
   setAiScope: (aiScope) => set({ aiScope }),
@@ -829,8 +1114,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ),
     }));
 
+    let streamErrorAppended = false;
+    const appendErrorToSession = (reason: string) => {
+      if (streamErrorAppended) return;
+      streamErrorAppended = true;
+      const errMsg = buildAiErrorMessage(
+        activeSessionId,
+        reason,
+        trimmed,
+        ctxToUse
+      );
+      set((s) => ({
+        aiSessions: s.aiSessions.map((sess) =>
+          sess.id === activeSessionId
+            ? { ...sess, messages: [...sess.messages, errMsg] }
+            : sess
+        ),
+      }));
+    };
+
     const handleStreamEvent = (evt: AiStreamEvent) => {
       if (evt.event === 'error') {
+        appendErrorToSession(evt.data.message);
         get().pushToast(evt.data.message, 'err');
         return;
       }
@@ -859,6 +1164,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     } catch (err) {
       set({ aiStreaming: false });
       const msg = extractErrorMessage(err);
+      appendErrorToSession(msg);
       get().pushToast(msg, 'err');
       // Refresh audit logs because POLICY_FORBIDDEN writes an audit record
       void get().loadAuditLogs();
@@ -971,7 +1277,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   loadSettings: async () => {
     try {
       const settings = await bridge.sys_get_settings();
-      set({ settings });
+      const themePref: ThemePreference = settings.theme ?? get().themePreference;
+      set((s) => ({
+        settings: mergeSettingsPreservingMeta(s.settings, settings),
+        themePreference: themePref,
+        theme: resolveThemePreference(themePref),
+      }));
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
     }
@@ -979,8 +1290,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   updateSettings: async (patch) => {
     try {
-      const settings = await bridge.sys_update_settings(patch);
-      set({ settings });
+      const updated = await bridge.sys_update_settings(patch);
+      const nextThemePref: ThemePreference =
+        patch.theme ?? updated.theme ?? get().themePreference;
+      set((s) => ({
+        settings: mergeSettingsPreservingMeta(s.settings, updated),
+        themePreference: nextThemePref,
+        theme: resolveThemePreference(nextThemePref),
+      }));
       if (typeof patch.tun_mode === 'boolean' || typeof patch.auto_failover === 'boolean') {
         void get().loadNetwork();
       }
@@ -993,6 +1310,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     try {
       const refId = await bridge.sys_set_secret(kind, id, plaintextSecret);
       await get().loadSettings();
+      set((s) => ({
+        settings: s.settings
+          ? {
+              ...s.settings,
+              configured_secrets: {
+                ...(s.settings.configured_secrets ?? {}),
+                [`${kind}:${id}`]: true,
+              },
+            }
+          : s.settings,
+      }));
       get().pushToast(`凭证已加密写入系统钥匙串 (${refId})`, 'ok');
       return refId;
     } catch (err) {
@@ -1030,6 +1358,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   resetDemo: async () => {
     try {
       await bridge.sys_reset_demo();
+      saveDeletedSessionIds(new Set());
       set({
         trafficHistory: {
           downMbps: isTauriRuntime() ? Array(24).fill(0) : [...INITIAL_DOWN_MBPS],

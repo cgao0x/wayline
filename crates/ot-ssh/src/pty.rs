@@ -102,6 +102,22 @@ pub fn strip_ansi_sequences(input: &str) -> String {
     out
 }
 
+/// Sentinel token emitted to `on_bytes` when the remote PTY shell reaches EOF or closes.
+pub const PTY_CLOSED_SENTINEL: &str = "[opentruth:ssh-closed]";
+
+/// Format the user-visible notice containing `PTY_CLOSED_SENTINEL` when a remote PTY exits.
+pub fn format_pty_closed_notice(exit_status: Option<u32>) -> Vec<u8> {
+    match exit_status {
+        Some(code) => format!(
+            "\r\n\x1b[90m{PTY_CLOSED_SENTINEL} 远端 SSH 会话已关闭 (exit {code})\x1b[0m\r\n"
+        )
+        .into_bytes(),
+        None => {
+            format!("\r\n\x1b[90m{PTY_CLOSED_SENTINEL} 远端 SSH 会话已关闭\x1b[0m\r\n").into_bytes()
+        }
+    }
+}
+
 enum PtyControlMsg {
     Write(Vec<u8>),
     Resize { cols: u16, rows: u16 },
@@ -138,38 +154,14 @@ impl PtySessionManager {
     where
         F: FnMut(Vec<u8>) + Send + 'static,
     {
-        let handle = pool.get_or_connect(db, secrets, server_id).await?;
-        let mut channel = {
-            let guard = handle.lock().await;
-            guard
-                .channel_open_session()
-                .await
-                .map_err(|e| AppError::SshError {
-                    message: format!("failed to open PTY session channel: {e}"),
-                })?
+        let mut channel = match Self::open_pty_channel(pool, db, secrets, server_id, cols, rows).await {
+            Ok(ch) => ch,
+            Err(_) => {
+                // Cached handle may have gone stale; evict and retry once.
+                pool.evict_handle(server_id).await;
+                Self::open_pty_channel(pool, db, secrets, server_id, cols, rows).await?
+            }
         };
-
-        channel
-            .request_pty(
-                false,
-                "xterm-256color",
-                u32::from(cols.max(20)),
-                u32::from(rows.max(5)),
-                0,
-                0,
-                &[],
-            )
-            .await
-            .map_err(|e| AppError::SshError {
-                message: format!("PTY allocation failed: {e}"),
-            })?;
-
-        channel
-            .request_shell(false)
-            .await
-            .map_err(|e| AppError::SshError {
-                message: format!("failed to start remote login shell: {e}"),
-            })?;
 
         let session_id = format!("pty-{}", Uuid::new_v4());
         let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<PtyControlMsg>(128);
@@ -179,6 +171,8 @@ impl PtySessionManager {
         let sid_clone = session_id.clone();
 
         tokio::spawn(async move {
+            let mut closed_by_client = false;
+            let mut last_exit_status: Option<u32> = None;
             loop {
                 tokio::select! {
                     msg = channel.wait() => {
@@ -190,6 +184,9 @@ impl PtySessionManager {
                                     rb.push_bytes(&bytes);
                                 }
                                 on_bytes(bytes);
+                            }
+                            Some(ChannelMsg::ExitStatus { exit_status }) => {
+                                last_exit_status = Some(exit_status);
                             }
                             Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                             _ => {}
@@ -208,6 +205,7 @@ impl PtySessionManager {
                                     .await;
                             }
                             Some(PtyControlMsg::Close) | None => {
+                                closed_by_client = true;
                                 let _ = channel.eof().await;
                                 let _ = channel.close().await;
                                 break;
@@ -217,6 +215,9 @@ impl PtySessionManager {
                 }
             }
             sessions_map.write().await.remove(&sid_clone);
+            if !closed_by_client {
+                on_bytes(format_pty_closed_notice(last_exit_status));
+            }
         });
 
         self.sessions.write().await.insert(
@@ -289,11 +290,65 @@ impl PtySessionManager {
         let guard = ring.lock().await;
         Ok(guard.capture_context(max_lines))
     }
+
+    async fn open_pty_channel(
+        pool: &SshPool,
+        db: &Database,
+        secrets: &SecretStore,
+        server_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> AppResult<russh::Channel<russh::client::Msg>> {
+        let handle = pool.get_or_connect(db, secrets, server_id).await?;
+        let channel = {
+            let guard = handle.lock().await;
+            guard
+                .channel_open_session()
+                .await
+                .map_err(|e| AppError::SshError {
+                    message: format!("failed to open PTY session channel: {e}"),
+                })?
+        };
+
+        channel
+            .request_pty(
+                false,
+                "xterm-256color",
+                u32::from(cols.max(20)),
+                u32::from(rows.max(5)),
+                0,
+                0,
+                &[],
+            )
+            .await
+            .map_err(|e| AppError::SshError {
+                message: format!("PTY allocation failed: {e}"),
+            })?;
+
+        channel
+            .request_shell(false)
+            .await
+            .map_err(|e| AppError::SshError {
+                message: format!("failed to start remote login shell: {e}"),
+            })?;
+
+        Ok(channel)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_pty_closed_notice_with_sentinel() {
+        let with_code = String::from_utf8(format_pty_closed_notice(Some(0))).unwrap();
+        assert!(with_code.contains(PTY_CLOSED_SENTINEL));
+        assert!(with_code.contains("exit 0"));
+
+        let without_code = String::from_utf8(format_pty_closed_notice(None)).unwrap();
+        assert!(without_code.contains(PTY_CLOSED_SENTINEL));
+    }
 
     #[test]
     fn strips_ansi_csi_and_osc_and_caps_at_16kb() {

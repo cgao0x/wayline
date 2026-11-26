@@ -1,6 +1,6 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, Check, Plus, RefreshCw, Search } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { SignalBars } from '@/components/Icons';
 import type { RouteSource, RoutingMode } from '@/types/ipc';
@@ -40,8 +40,11 @@ export const RoutesView: React.FC = () => {
   const setRouteFilter = useAppStore((s) => s.setRouteFilter);
   const benchmarkRoutes = useAppStore((s) => s.benchmarkRoutes);
   const selectRoute = useAppStore((s) => s.selectRoute);
+  const openModal = useAppStore((s) => s.openModal);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortByLatency, setSortByLatency] = useState(false);
 
   const routes = network?.routes ?? [];
   const connected = network?.connected ?? false;
@@ -49,13 +52,25 @@ export const RoutesView: React.FC = () => {
   const activeRoute =
     routes.find((r) => r.id === network?.active_route_id) ?? routes[0] ?? null;
 
-  const filteredRoutes = useMemo(
-    () =>
-      routeFilter === 'all'
-        ? routes
-        : routes.filter((r) => r.source === routeFilter),
-    [routes, routeFilter]
-  );
+  const filteredRoutes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = routes.filter((r) => {
+      if (routeFilter !== 'all' && r.source !== routeFilter) return false;
+      if (!q) return true;
+      return (
+        r.name.toLowerCase().includes(q) ||
+        r.city.toLowerCase().includes(q) ||
+        r.protocol.toLowerCase().includes(q) ||
+        r.scene.toLowerCase().includes(q)
+      );
+    });
+    if (!sortByLatency) return list;
+    return [...list].sort((a, b) => {
+      const la = a.latency_ms ?? Number.MAX_SAFE_INTEGER;
+      const lb = b.latency_ms ?? Number.MAX_SAFE_INTEGER;
+      return la - lb;
+    });
+  }, [routes, routeFilter, searchQuery, sortByLatency]);
 
   const countBySource = (src: 'all' | RouteSource): number =>
     src === 'all'
@@ -89,7 +104,9 @@ export const RoutesView: React.FC = () => {
         <div className="metric-cell">
           <div className="metric-label">端到端延迟</div>
           <div className="metric-value mono tabular">
-            {connected && activeRoute?.latency_ms !== null && activeRoute?.latency_ms !== undefined
+            {connected &&
+            activeRoute?.latency_ms !== null &&
+            activeRoute?.latency_ms !== undefined
               ? `${activeRoute.latency_ms} ms`
               : '--'}
           </div>
@@ -101,9 +118,13 @@ export const RoutesView: React.FC = () => {
           </div>
         </div>
         <div className="metric-cell">
-          <div className="metric-label">服务兼容</div>
+          <div className="metric-label">分流状态</div>
           <div className="metric-value">
-            {connected ? 'OpenAI / Claude 可达' : '本地网络'}
+            {connected
+              ? routingMode === 'ai_dedicated'
+                ? 'AI 专线规则就绪'
+                : 'TLS / 分流规则就绪'
+              : '本地直连待机'}
           </div>
         </div>
       </div>
@@ -140,23 +161,45 @@ export const RoutesView: React.FC = () => {
           ))}
         </div>
 
-        <button
-          type="button"
-          className="btn btn-ghost"
-          disabled={benchRunning}
-          onClick={() => void benchmarkRoutes(null)}
-        >
-          <span className={benchRunning ? 'spin' : ''}>
-            <RefreshCw size={13} />
-          </span>
-          <span>
-            {benchRunning
-              ? benchProgress && benchProgress.total > 0
-                ? `测速中 (${benchProgress.done}/${benchProgress.total})`
-                : '测速中...'
-              : '一键测速'}
-          </span>
-        </button>
+        <div className="route-tools-right">
+          <div className="traffic-search-wrap" style={{ maxWidth: 190, minWidth: 130 }}>
+            <Search size={12} className="svg-icon" />
+            <input
+              type="search"
+              className="traffic-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索节点或地区..."
+              aria-label="搜索节点"
+            />
+          </div>
+          <button
+            type="button"
+            className={`btn btn-ghost${sortByLatency ? ' active' : ''}`}
+            disabled={routes.length === 0}
+            onClick={() => setSortByLatency((v) => !v)}
+          >
+            <ArrowUpDown size={13} />
+            <span>按延迟排序</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={benchRunning || routes.length === 0}
+            onClick={() => void benchmarkRoutes(null)}
+          >
+            <span className={benchRunning ? 'spin' : ''}>
+              <RefreshCw size={13} />
+            </span>
+            <span>
+              {benchRunning
+                ? benchProgress && benchProgress.total > 0
+                  ? `测速中 (${benchProgress.done}/${benchProgress.total})`
+                  : '测速中...'
+                : '一键测速'}
+            </span>
+          </button>
+        </div>
       </div>
 
       <div ref={scrollRef} className="virtual-table-scroll">
@@ -169,14 +212,39 @@ export const RoutesView: React.FC = () => {
         </div>
 
         {filteredRoutes.length === 0 ? (
-          <div
-            style={{
-              textAlign: 'center',
-              color: 'var(--ink-muted)',
-              padding: '32px 16px',
-            }}
-          >
-            当前分类下暂无可用线路
+          <div className="empty-state-card">
+            <div className="empty-state-title">
+              {routes.length === 0
+                ? '尚未导入任何代理线路'
+                : '当前筛选条件下暂无可用线路'}
+            </div>
+            <div className="empty-state-desc">
+              {routes.length === 0
+                ? '导入 http(s):// 订阅地址，或直接粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2:// 节点 URI 与 Clash YAML 即可开始使用。'
+                : '可以清除关键词与分类筛选，或导入新的订阅节点。'}
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+              {routes.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setRouteFilter('all');
+                    setSearchQuery('');
+                  }}
+                >
+                  清除筛选
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openModal('importSub')}
+              >
+                <Plus size={13} />
+                <span>导入订阅或节点</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div

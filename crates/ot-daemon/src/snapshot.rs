@@ -35,9 +35,31 @@ pub struct WindowsNetSnapshot {
     pub proxy_override: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LinuxNetSnapshot {
     pub gnome_proxy_mode: Option<String>,
+    #[serde(default)]
+    pub gnome_http_host: Option<String>,
+    #[serde(default)]
+    pub gnome_http_port: Option<String>,
+    #[serde(default)]
+    pub gnome_https_host: Option<String>,
+    #[serde(default)]
+    pub gnome_https_port: Option<String>,
+    #[serde(default)]
+    pub gnome_socks_host: Option<String>,
+    #[serde(default)]
+    pub gnome_socks_port: Option<String>,
+    #[serde(default)]
+    pub kde_proxy_type: Option<String>,
+    #[serde(default)]
+    pub kde_http_proxy: Option<String>,
+    #[serde(default)]
+    pub kde_https_proxy: Option<String>,
+    #[serde(default)]
+    pub kde_socks_proxy: Option<String>,
+    #[serde(default)]
+    pub kde_no_proxy_for: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,15 +132,46 @@ pub fn apply_system_proxy(port: u16) {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let port_str = port.to_string();
-        let _ = Command::new("gsettings")
-            .args(["set", "org.gnome.system.proxy", "mode", "manual"])
-            .status();
-        let _ = Command::new("gsettings")
-            .args(["set", "org.gnome.system.proxy.http", "host", "127.0.0.1"])
-            .status();
-        let _ = Command::new("gsettings")
-            .args(["set", "org.gnome.system.proxy.http", "port", &port_str])
-            .status();
+        for args in [
+            vec!["set", "org.gnome.system.proxy", "mode", "manual"],
+            vec!["set", "org.gnome.system.proxy.http", "host", "127.0.0.1"],
+            vec!["set", "org.gnome.system.proxy.http", "port", &port_str],
+            vec!["set", "org.gnome.system.proxy.https", "host", "127.0.0.1"],
+            vec!["set", "org.gnome.system.proxy.https", "port", &port_str],
+            vec!["set", "org.gnome.system.proxy.socks", "host", "127.0.0.1"],
+            vec!["set", "org.gnome.system.proxy.socks", "port", &port_str],
+            vec![
+                "set",
+                "org.gnome.system.proxy",
+                "ignore-hosts",
+                "['localhost', '127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '::1']",
+            ],
+        ] {
+            let _ = Command::new("gsettings").args(args).status();
+        }
+
+        if let Some(kw) = kde_kwrite_bin() {
+            let http_uri = format!("http://127.0.0.1:{port}");
+            let socks_uri = format!("socks://127.0.0.1:{port}");
+            for args in [
+                vec!["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "1"],
+                vec!["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpProxy", &http_uri],
+                vec!["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpsProxy", &http_uri],
+                vec!["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "socksProxy", &socks_uri],
+                vec![
+                    "--file",
+                    "kioslaverc",
+                    "--group",
+                    "Proxy Settings",
+                    "--key",
+                    "NoProxyFor",
+                    "localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+                ],
+            ] {
+                let _ = Command::new(kw).args(args).status();
+            }
+            notify_kde_proxy_reparse();
+        }
     }
 }
 
@@ -210,6 +263,56 @@ fn restore_platform_from_struct(snap: &NetworkSnapshotFile) {
             let _ = Command::new("gsettings")
                 .args(["set", "org.gnome.system.proxy", "mode", mode])
                 .status();
+            if let Some(v) = &linux.gnome_http_host {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy.http", "host", v])
+                    .status();
+            }
+            if let Some(v) = &linux.gnome_http_port {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy.http", "port", v])
+                    .status();
+            }
+            if let Some(v) = &linux.gnome_https_host {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy.https", "host", v])
+                    .status();
+            }
+            if let Some(v) = &linux.gnome_https_port {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy.https", "port", v])
+                    .status();
+            }
+            if let Some(v) = &linux.gnome_socks_host {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy.socks", "host", v])
+                    .status();
+            }
+            if let Some(v) = &linux.gnome_socks_port {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy.socks", "port", v])
+                    .status();
+            }
+
+            if let Some(kw) = kde_kwrite_bin() {
+                let proxy_type = linux.kde_proxy_type.as_deref().unwrap_or("0");
+                let _ = Command::new(kw)
+                    .args([
+                        "--file",
+                        "kioslaverc",
+                        "--group",
+                        "Proxy Settings",
+                        "--key",
+                        "ProxyType",
+                        proxy_type,
+                    ])
+                    .status();
+                restore_kde_key(kw, "httpProxy", linux.kde_http_proxy.as_deref());
+                restore_kde_key(kw, "httpsProxy", linux.kde_https_proxy.as_deref());
+                restore_kde_key(kw, "socksProxy", linux.kde_socks_proxy.as_deref());
+                restore_kde_key(kw, "NoProxyFor", linux.kde_no_proxy_for.as_deref());
+                notify_kde_proxy_reparse();
+            }
         } else {
             clear_emergency_proxy_defaults();
         }
@@ -247,6 +350,24 @@ pub fn clear_emergency_proxy_defaults() {
         let _ = Command::new("gsettings")
             .args(["set", "org.gnome.system.proxy", "mode", "none"])
             .status();
+        if let Some(kw) = kde_kwrite_bin() {
+            let _ = Command::new(kw)
+                .args([
+                    "--file",
+                    "kioslaverc",
+                    "--group",
+                    "Proxy Settings",
+                    "--key",
+                    "ProxyType",
+                    "0",
+                ])
+                .status();
+            restore_kde_key(kw, "httpProxy", None);
+            restore_kde_key(kw, "httpsProxy", None);
+            restore_kde_key(kw, "socksProxy", None);
+            restore_kde_key(kw, "NoProxyFor", None);
+            notify_kde_proxy_reparse();
+        }
     }
 }
 
@@ -342,14 +463,20 @@ fn capture_windows_inet() -> Option<WindowsNetSnapshot> {
 fn capture_linux_net() -> Option<LinuxNetSnapshot> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let mode = run_cmd_stdout("gsettings", &["get", "org.gnome.system.proxy", "mode"]);
-        let trimmed = mode.trim();
+        let kr = kde_kread_bin();
         Some(LinuxNetSnapshot {
-            gnome_proxy_mode: if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            },
+            gnome_proxy_mode: read_gsettings("org.gnome.system.proxy", "mode"),
+            gnome_http_host: read_gsettings("org.gnome.system.proxy.http", "host"),
+            gnome_http_port: read_gsettings("org.gnome.system.proxy.http", "port"),
+            gnome_https_host: read_gsettings("org.gnome.system.proxy.https", "host"),
+            gnome_https_port: read_gsettings("org.gnome.system.proxy.https", "port"),
+            gnome_socks_host: read_gsettings("org.gnome.system.proxy.socks", "host"),
+            gnome_socks_port: read_gsettings("org.gnome.system.proxy.socks", "port"),
+            kde_proxy_type: kr.and_then(|bin| read_kde_key(bin, "ProxyType")),
+            kde_http_proxy: kr.and_then(|bin| read_kde_key(bin, "httpProxy")),
+            kde_https_proxy: kr.and_then(|bin| read_kde_key(bin, "httpsProxy")),
+            kde_socks_proxy: kr.and_then(|bin| read_kde_key(bin, "socksProxy")),
+            kde_no_proxy_for: kr.and_then(|bin| read_kde_key(bin, "NoProxyFor")),
         })
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
@@ -358,6 +485,122 @@ fn capture_linux_net() -> Option<LinuxNetSnapshot> {
     }
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+fn kde_kread_bin() -> Option<&'static str> {
+    for bin in ["kreadconfig6", "kreadconfig5"] {
+        if Command::new(bin).arg("--version").output().is_ok() {
+            return Some(bin);
+        }
+    }
+    None
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn kde_kwrite_bin() -> Option<&'static str> {
+    for bin in ["kwriteconfig6", "kwriteconfig5"] {
+        if Command::new(bin).arg("--version").output().is_ok() {
+            return Some(bin);
+        }
+    }
+    None
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn read_gsettings(schema: &str, key: &str) -> Option<String> {
+    let out = Command::new("gsettings")
+        .args(["get", schema, key])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .trim_matches('\'')
+        .to_string();
+    if val.is_empty() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn read_kde_key(bin: &str, key: &str) -> Option<String> {
+    let out = Command::new(bin)
+        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", key])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if val.is_empty() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn restore_kde_key(kw: &str, key: &str, prev: Option<&str>) {
+    if let Some(val) = prev {
+        let _ = Command::new(kw)
+            .args([
+                "--file",
+                "kioslaverc",
+                "--group",
+                "Proxy Settings",
+                "--key",
+                key,
+                val,
+            ])
+            .status();
+    } else {
+        let _ = Command::new(kw)
+            .args([
+                "--file",
+                "kioslaverc",
+                "--group",
+                "Proxy Settings",
+                "--key",
+                key,
+                "--delete",
+            ])
+            .status();
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn notify_kde_proxy_reparse() {
+    let dbus_ok = Command::new("dbus-send")
+        .args([
+            "--type=signal",
+            "/KIO/Scheduler",
+            "org.kde.KIO.Scheduler.reparseConfiguration",
+            "string:",
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !dbus_ok {
+        for qdbus_bin in ["qdbus6", "qdbus"] {
+            if Command::new(qdbus_bin)
+                .args([
+                    "org.kde.KIO.Scheduler",
+                    "/KIO/Scheduler",
+                    "org.kde.KIO.Scheduler.reparseConfiguration",
+                    "",
+                ])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
 fn run_cmd_stdout(bin: &str, args: &[&str]) -> String {
     Command::new(bin)
         .args(args)

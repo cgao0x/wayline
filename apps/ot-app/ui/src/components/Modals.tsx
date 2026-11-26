@@ -9,10 +9,14 @@ const PROTOCOLS = ['VLESS Reality', 'Hysteria2', 'Trojan TLS', 'AnyTLS'] as cons
 
 export const Modals: React.FC = () => {
   const activeModal = useAppStore((s) => s.activeModal);
+  const editingServer = useAppStore((s) => s.editingServer);
+  const deletingServer = useAppStore((s) => s.deletingServer);
   const closeModal = useAppStore((s) => s.closeModal);
   const importSubscription = useAppStore((s) => s.importSubscription);
   const verifyHostKey = useAppStore((s) => s.verifyHostKey);
   const addServer = useAppStore((s) => s.addServer);
+  const updateServer = useAppStore((s) => s.updateServer);
+  const removeServer = useAppStore((s) => s.removeServer);
   const setActiveView = useAppStore((s) => s.setActiveView);
   const setAiScope = useAppStore((s) => s.setAiScope);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -34,20 +38,42 @@ export const Modals: React.FC = () => {
   const [authKind, setAuthKind] = useState<'password' | 'managed_ed25519' | 'ssh_agent'>('password');
   const [secretMaterial, setSecretMaterial] = useState('');
   const [challenge, setChallenge] = useState<HostKeyChallenge | null>(null);
+  const [mismatchConfirmed, setMismatchConfirmed] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [addingHost, setAddingHost] = useState(false);
+
+  // Edit Server State
+  const [editName, setEditName] = useState('');
+  const [editRegion, setEditRegion] = useState('');
+  const [editSpec, setEditSpec] = useState('');
+  const [editHost, setEditHost] = useState('');
+  const [editPort, setEditPort] = useState('22');
+  const [editUser, setEditUser] = useState('root');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingHost, setDeletingHost] = useState(false);
 
   useEffect(() => {
     if (activeModal === 'addServer') {
       setStep('form');
       setChallenge(null);
+      setMismatchConfirmed(false);
       setVerifying(false);
       setAddingHost(false);
       setSecretMaterial('');
     } else if (activeModal === 'importSub') {
       setSubSubmitting(false);
+    } else if (activeModal === 'editServer' && editingServer) {
+      setEditName(editingServer.name);
+      setEditRegion(editingServer.region);
+      setEditSpec(editingServer.spec);
+      setEditHost(editingServer.host);
+      setEditPort(String(editingServer.port));
+      setEditUser(editingServer.username);
+      setSavingEdit(false);
+    } else if (activeModal === 'deleteServer') {
+      setDeletingHost(false);
     }
-  }, [activeModal]);
+  }, [activeModal, editingServer]);
 
   const handleImportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,6 +108,7 @@ export const Modals: React.FC = () => {
       return;
     }
     setVerifying(true);
+    setMismatchConfirmed(false);
     try {
       const res = await verifyHostKey(hostAddr.trim(), portNum);
       setChallenge(res);
@@ -95,6 +122,7 @@ export const Modals: React.FC = () => {
 
   const handleConfirmTrust = async () => {
     if (!challenge || addingHost) return;
+    if (challenge.mismatch && !mismatchConfirmed) return;
     setAddingHost(true);
     try {
       const portNum = Number.parseInt(hostPort, 10) || 22;
@@ -127,6 +155,44 @@ export const Modals: React.FC = () => {
       // toast handled by store
     } finally {
       setAddingHost(false);
+    }
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingServer || savingEdit) return;
+    const portNum = Number.parseInt(editPort, 10);
+    if (!editName.trim() || !editHost.trim() || Number.isNaN(portNum) || portNum < 1 || portNum > 65535) {
+      pushToast('请填写有效的主机别名、地址与端口 (1-65535)', 'warn');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await updateServer({
+        server_id: editingServer.id,
+        name: editName.trim(),
+        region: editRegion.trim() || editingServer.region,
+        spec: editSpec.trim() || editingServer.spec,
+        host: editHost.trim(),
+        port: portNum,
+        username: editUser.trim() || 'root',
+      });
+      closeModal();
+    } catch {
+      // toast handled by store
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deletingServer || deletingHost) return;
+    setDeletingHost(true);
+    try {
+      await removeServer(deletingServer.id);
+      closeModal();
+    } finally {
+      setDeletingHost(false);
     }
   };
 
@@ -174,11 +240,18 @@ export const Modals: React.FC = () => {
                   <textarea
                     id="subUrlInput"
                     className="field-input mono"
-                    rows={3}
-                    style={{ resize: 'vertical', paddingTop: 8, paddingBottom: 8 }}
+                    rows={4}
+                    style={{
+                      height: 'auto',
+                      minHeight: 88,
+                      lineHeight: 1.45,
+                      resize: 'vertical',
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                    }}
                     value={subUrl}
                     onChange={(e) => setSubUrl(e.target.value)}
-                    placeholder="支持 https://... 订阅链接，或直接粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2://（每行一条）"
+                    placeholder="支持 https://... 订阅链接，或直接粘贴 vless:// / vmess:// / trojan:// / ss:// / hy2://（每行一条）或 Clash YAML"
                     required
                   />
                 </div>
@@ -417,15 +490,25 @@ export const Modals: React.FC = () => {
               <div>
                 <div className="modal-body">
                   {challenge?.mismatch ? (
-                    <div className="tofu-warn-banner">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 4 }}>
-                        <ShieldAlert size={14} />
-                        <span>警告：主机公钥指纹与 known_hosts 记录不匹配</span>
+                    <>
+                      <div className="tofu-warn-banner">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginBottom: 4 }}>
+                          <ShieldAlert size={14} />
+                          <span>警告：主机公钥指纹与 known_hosts 记录不匹配</span>
+                        </div>
+                        <div>
+                          原指纹：{challenge.previous_fingerprint}
+                        </div>
                       </div>
-                      <div>
-                        原指纹：{challenge.previous_fingerprint}
-                      </div>
-                    </div>
+                      <label className="tofu-confirm-check">
+                        <input
+                          type="checkbox"
+                          checked={mismatchConfirmed}
+                          onChange={(e) => setMismatchConfirmed(e.target.checked)}
+                        />
+                        <span>我确认已知晓指纹变化风险，仍强制信任并覆盖</span>
+                      </label>
+                    </>
                   ) : (
                     <div
                       style={{
@@ -459,7 +542,10 @@ export const Modals: React.FC = () => {
                   <button
                     className="btn btn-ghost"
                     type="button"
-                    onClick={() => setStep('form')}
+                    onClick={() => {
+                      setMismatchConfirmed(false);
+                      setStep('form');
+                    }}
                     disabled={addingHost}
                   >
                     返回修改
@@ -468,13 +554,171 @@ export const Modals: React.FC = () => {
                     className="btn btn-primary"
                     type="button"
                     onClick={() => void handleConfirmTrust()}
-                    disabled={addingHost}
+                    disabled={addingHost || (Boolean(challenge?.mismatch) && !mismatchConfirmed)}
                   >
                     {addingHost ? '正在接入...' : '信任指纹并接入主机'}
                   </button>
                 </div>
               </div>
             )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Edit Server Modal */}
+      <Dialog.Root
+        open={activeModal === 'editServer'}
+        onOpenChange={(open) => {
+          if (!open) closeModal();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="radix-dialog-overlay" />
+          <Dialog.Content className="radix-dialog-content" aria-describedby={undefined}>
+            <div className="modal-head">
+              <Dialog.Title style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+                编辑云端主机配置
+              </Dialog.Title>
+              <Dialog.Close asChild>
+                <button className="icon-close-btn" type="button" aria-label="关闭">
+                  <X size={15} />
+                </button>
+              </Dialog.Close>
+            </div>
+            <form onSubmit={handleEditSubmit}>
+              <div className="modal-body">
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.7fr', gap: 10 }}>
+                  <div>
+                    <label className="field-label" htmlFor="editHostName">
+                      主机别名
+                    </label>
+                    <input
+                      id="editHostName"
+                      className="field-input"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="editHostRegion">
+                      所在区域
+                    </label>
+                    <input
+                      id="editHostRegion"
+                      className="field-input"
+                      value={editRegion}
+                      onChange={(e) => setEditRegion(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 0.5fr', gap: 10 }}>
+                  <div>
+                    <label className="field-label" htmlFor="editHostAddr">
+                      公网 IP / 域名
+                    </label>
+                    <input
+                      id="editHostAddr"
+                      className="field-input mono"
+                      value={editHost}
+                      onChange={(e) => setEditHost(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="editHostPort">
+                      SSH 端口
+                    </label>
+                    <input
+                      id="editHostPort"
+                      className="field-input mono"
+                      value={editPort}
+                      onChange={(e) => setEditPort(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr', gap: 10 }}>
+                  <div>
+                    <label className="field-label" htmlFor="editHostUser">
+                      登录用户
+                    </label>
+                    <input
+                      id="editHostUser"
+                      className="field-input mono"
+                      value={editUser}
+                      onChange={(e) => setEditUser(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="editHostSpec">
+                      配置规格
+                    </label>
+                    <input
+                      id="editHostSpec"
+                      className="field-input"
+                      value={editSpec}
+                      onChange={(e) => setEditSpec(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-foot">
+                <Dialog.Close asChild>
+                  <button className="btn btn-ghost" type="button" disabled={savingEdit}>
+                    取消
+                  </button>
+                </Dialog.Close>
+                <button className="btn btn-primary" type="submit" disabled={savingEdit}>
+                  {savingEdit ? '保存中...' : '保存修改'}
+                </button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Delete Server Confirm Modal */}
+      <Dialog.Root
+        open={activeModal === 'deleteServer'}
+        onOpenChange={(open) => {
+          if (!open) closeModal();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="radix-dialog-overlay" />
+          <Dialog.Content className="radix-dialog-content" aria-describedby={undefined}>
+            <div className="modal-head">
+              <Dialog.Title style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>
+                确认移除云端主机
+              </Dialog.Title>
+              <Dialog.Close asChild>
+                <button className="icon-close-btn" type="button" aria-label="关闭">
+                  <X size={15} />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="modal-body">
+              <div className="tofu-warn-banner">
+                确定要移除主机 <strong>{deletingServer?.name}</strong> ({deletingServer?.host}:{deletingServer?.port}) 吗？
+                该操作将同步清理系统钥匙串中保存的 SSH 凭据及关联的自建路由记录。
+              </div>
+            </div>
+            <div className="modal-foot">
+              <Dialog.Close asChild>
+                <button className="btn btn-ghost" type="button" disabled={deletingHost}>
+                  取消
+                </button>
+              </Dialog.Close>
+              <button
+                className="btn btn-danger-solid"
+                type="button"
+                disabled={deletingHost}
+                onClick={() => void handleDeleteConfirm()}
+              >
+                {deletingHost ? '移除中...' : '确认删除主机'}
+              </button>
+            </div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
