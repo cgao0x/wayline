@@ -53,6 +53,55 @@ fn unsafe_or_env_uid() -> String {
         .unwrap_or_else(|_| "user".to_string())
 }
 
+const MAX_ACTIVATION_TOKEN_LEN: usize = 384;
+
+/// Reads an OS activation/startup token (Wayland `XDG_ACTIVATION_TOKEN` or
+/// `DESKTOP_STARTUP_ID`) so a secondary launch can authorize raising the
+/// primary window to the top layer.
+fn capture_activation_token() -> Option<String> {
+    for key in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+        if let Ok(raw) = std::env::var(key) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.contains('\r') || trimmed.contains('\n') {
+                continue;
+            }
+            if trimmed.len() <= MAX_ACTIVATION_TOKEN_LEN {
+                return Some(trimmed.to_string());
+            }
+            if let Some((first_line, _)) = trimmed.split_once('\n') {
+                let first = first_line.trim();
+                if !first.is_empty() && first.len() <= MAX_ACTIVATION_TOKEN_LEN {
+                    return Some(first.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn format_show_message(token: Option<&str>) -> String {
+    match token.map(str::trim).filter(|t| !t.is_empty() && !t.contains(['\r', '\n'])) {
+        Some(tok) => format!("SHOW {tok}\n"),
+        None => "SHOW\n".to_string(),
+    }
+}
+
+fn parse_show_message(raw: &str) -> Option<Option<String>> {
+    let trimmed = raw.trim();
+    if trimmed == "SHOW" {
+        Some(None)
+    } else if let Some(rest) = trimmed.strip_prefix("SHOW ") {
+        let tok = rest.trim();
+        if tok.is_empty() {
+            Some(None)
+        } else {
+            Some(Some(tok.to_string()))
+        }
+    } else {
+        None
+    }
+}
+
 #[cfg(unix)]
 fn acquire_or_notify_at(socket_path: PathBuf) -> std::io::Result<SingleInstanceOutcome> {
     use std::os::unix::fs::PermissionsExt;
@@ -60,7 +109,8 @@ fn acquire_or_notify_at(socket_path: PathBuf) -> std::io::Result<SingleInstanceO
 
     if socket_path.exists() {
         if let Ok(mut stream) = UnixStream::connect(&socket_path) {
-            let _ = stream.write_all(b"SHOW\n");
+            let msg = format_show_message(capture_activation_token().as_deref());
+            let _ = stream.write_all(msg.as_bytes());
             let _ = stream.flush();
             return Ok(SingleInstanceOutcome::NotifiedExisting);
         }
@@ -95,7 +145,8 @@ fn acquire_or_notify_at(port_file: PathBuf) -> std::io::Result<SingleInstanceOut
     if let Ok(raw) = std::fs::read_to_string(&port_file) {
         if let Ok(port) = raw.trim().parse::<u16>() {
             if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) {
-                let _ = stream.write_all(b"SHOW\n");
+                let msg = format_show_message(capture_activation_token().as_deref());
+                let _ = stream.write_all(msg.as_bytes());
                 let _ = stream.flush();
                 return Ok(SingleInstanceOutcome::NotifiedExisting);
             }
@@ -160,7 +211,7 @@ pub fn acquire_or_notify_existing() -> SingleInstanceOutcome {
 /// When `guard` is kept alive or owned here, it keeps the primary lock until exit.
 pub fn start_activation_listener<F>(guard: SingleInstanceGuard, on_activate: F)
 where
-    F: Fn() + Send + 'static,
+    F: Fn(Option<String>) + Send + 'static,
 {
     std::thread::Builder::new()
         .name("ot-single-instance".to_string())
@@ -170,11 +221,11 @@ where
                 let Ok(mut stream) = conn else {
                     break;
                 };
-                let mut buf = [0u8; 32];
+                let mut buf = [0u8; 512];
                 if let Ok(n) = stream.read(&mut buf) {
                     let msg = String::from_utf8_lossy(&buf[..n]);
-                    if msg.trim() == "SHOW" {
-                        on_activate();
+                    if let Some(token) = parse_show_message(&msg) {
+                        on_activate(token);
                     }
                 }
             }
@@ -186,8 +237,24 @@ where
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn show_message_roundtrips_with_and_without_token() {
+        assert_eq!(format_show_message(None), "SHOW\n");
+        assert_eq!(parse_show_message("SHOW\n"), Some(None));
+        assert_eq!(
+            format_show_message(Some("xdg-tok-123")),
+            "SHOW xdg-tok-123\n"
+        );
+        assert_eq!(
+            parse_show_message("SHOW xdg-tok-123\n"),
+            Some(Some("xdg-tok-123".to_string()))
+        );
+        assert_eq!(parse_show_message("SHOW   "), Some(None));
+        assert_eq!(parse_show_message("PING"), None);
+    }
 
     #[test]
     fn secondary_instance_wakes_primary_and_stale_socket_recovers() {
@@ -203,13 +270,16 @@ mod tests {
         };
 
         let activated = Arc::new(AtomicBool::new(false));
+        let received_token = Arc::new(Mutex::new(None::<Option<String>>));
         let activated_clone = Arc::clone(&activated);
-        start_activation_listener(primary, move || {
+        let received_clone = Arc::clone(&received_token);
+        start_activation_listener(primary, move |tok| {
+            *received_clone.lock().unwrap() = Some(tok);
             activated_clone.store(true, Ordering::SeqCst);
         });
 
         // Second launch notifies existing instance instead of starting a duplicate
-        match acquire_or_notify_at(endpoint).unwrap() {
+        match acquire_or_notify_at(endpoint.clone()).unwrap() {
             SingleInstanceOutcome::NotifiedExisting => {}
             SingleInstanceOutcome::Primary(_) => panic!("second instance must notify primary"),
         }
@@ -221,6 +291,28 @@ mod tests {
             std::thread::sleep(Duration::from_millis(15));
         }
         assert!(activated.load(Ordering::SeqCst), "primary callback must fire");
+
+        // Verify explicit SHOW <token> arrives with token intact
+        #[cfg(unix)]
+        {
+            activated.store(false, Ordering::SeqCst);
+            let mut stream = std::os::unix::net::UnixStream::connect(&endpoint).unwrap();
+            stream
+                .write_all(format_show_message(Some("wayland-token-abc")).as_bytes())
+                .unwrap();
+            stream.flush().unwrap();
+            for _ in 0..30 {
+                if activated.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            assert_eq!(
+                *received_token.lock().unwrap(),
+                Some(Some("wayland-token-abc".to_string()))
+            );
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

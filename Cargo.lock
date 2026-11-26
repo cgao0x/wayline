@@ -2912,6 +2912,7 @@ name = "ot-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gtk",
  "ot-ai",
  "ot-core",
  "ot-ipc-proto",

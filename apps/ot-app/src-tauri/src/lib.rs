@@ -220,12 +220,8 @@ pub fn run() {
 
             if let Some(guard) = instance_guard_slot.lock().ok().and_then(|mut s| s.take()) {
                 let wake_handle = app.handle().clone();
-                single_instance::start_activation_listener(guard, move || {
-                    if let Some(win) = wake_handle.get_webview_window("main") {
-                        let _ = win.unminimize();
-                        let _ = win.show();
-                        let _ = win.set_focus();
-                    }
+                single_instance::start_activation_listener(guard, move |activation_token| {
+                    bring_main_window_to_front(&wake_handle, activation_token);
                 });
             }
 
@@ -233,9 +229,11 @@ pub fn run() {
                 if let Some(icon) = app.default_window_icon().cloned() {
                     let _ = win.set_icon(icon);
                 }
-                let _ = win.show();
-                let _ = win.set_focus();
             }
+            let initial_token = std::env::var("XDG_ACTIVATION_TOKEN")
+                .ok()
+                .filter(|s| !s.trim().is_empty());
+            bring_main_window_to_front(app.handle(), initial_token);
             Ok(())
         })
         .on_window_event(move |win, event| match event {
@@ -270,6 +268,84 @@ pub fn run() {
                 }
             }
         });
+}
+
+fn apply_window_raise(
+    handle: &tauri::AppHandle,
+    activation_token: Option<String>,
+) {
+    let Some(win) = handle.get_webview_window("main") else {
+        return;
+    };
+
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_always_on_top(true);
+
+    #[cfg(target_os = "linux")]
+    if let Ok(gtk_win) = win.gtk_window() {
+        use gtk::prelude::GtkWindowExt;
+        if let Some(ref tok) = activation_token {
+            gtk_win.set_startup_id(tok);
+        }
+        gtk_win.deiconify();
+        gtk_win.present();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = activation_token;
+
+    let _ = win.set_focus();
+
+    let settle_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+        let main_handle = settle_handle.clone();
+        let _ = settle_handle.run_on_main_thread(move || {
+            if let Some(win) = main_handle.get_webview_window("main") {
+                let _ = win.set_focus();
+                #[cfg(target_os = "linux")]
+                if let Ok(gtk_win) = win.gtk_window() {
+                    use gtk::prelude::GtkWindowExt;
+                    gtk_win.present();
+                }
+                let _ = win.set_always_on_top(false);
+            }
+        });
+    });
+}
+
+/// Raises the main application window to the top layer on initial startup,
+/// tray clicks, and single-instance reactivation across Wayland, X11, Windows, and macOS.
+fn bring_main_window_to_front(app: &tauri::AppHandle, activation_token: Option<String>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = handle.get_webview_window("main") else {
+            return;
+        };
+
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && activation_token.is_none()
+            && win.is_visible().unwrap_or(false)
+            && !win.is_minimized().unwrap_or(false)
+            && !win.is_focused().unwrap_or(false)
+        {
+            // Remapping an already-visible buried Wayland surface lets KWin stack it
+            // cleanly on top when no XDG_ACTIVATION_TOKEN is available.
+            let _ = win.hide();
+            let remap_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                let inner_handle = remap_handle.clone();
+                let _ = remap_handle.run_on_main_thread(move || {
+                    apply_window_raise(&inner_handle, None);
+                });
+            });
+            return;
+        }
+
+        apply_window_raise(&handle, activation_token);
+    });
 }
 
 fn run_exit_cleanup(app: &tauri::AppHandle, cleanup_done: &AtomicBool) {
@@ -307,11 +383,7 @@ fn setup_system_tray(
     let _tray = tray_builder
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray_show" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.unminimize();
-                    let _ = win.show();
-                    let _ = win.set_focus();
-                }
+                bring_main_window_to_front(app, None);
             }
             "tray_toggle_tun" => {
                 if let Some(state) = app.try_state::<AppState>() {
@@ -359,11 +431,7 @@ fn setup_system_tray(
             } = event
             {
                 let app = tray.app_handle();
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.unminimize();
-                    let _ = win.show();
-                    let _ = win.set_focus();
-                }
+                bring_main_window_to_front(app, None);
             }
         })
         .build(app)?;
