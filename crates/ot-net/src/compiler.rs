@@ -1301,8 +1301,9 @@ pub fn compile_runtime_yaml(
         .collect();
 
     let mut groups = fallback_groups;
-    let mut proxy_group_members = compatible_nodes.clone();
-    if failover_active && compatible_nodes.len() >= 2 {
+    let use_auto_failover = failover_active && compatible_nodes.len() >= 2;
+    let mut proxy_group_members = Vec::with_capacity(compatible_nodes.len() + 2);
+    if use_auto_failover {
         let mut auto_grp = serde_yaml::Mapping::new();
         auto_grp.insert("name".into(), "AUTO-FAILOVER".into());
         auto_grp.insert("type".into(), "fallback".into());
@@ -1323,6 +1324,7 @@ pub fn compile_runtime_yaml(
         groups.push(serde_yaml::Value::Mapping(auto_grp));
         proxy_group_members.push("AUTO-FAILOVER".to_string());
     }
+    proxy_group_members.extend(compatible_nodes.iter().cloned());
     proxy_group_members.push("DIRECT".to_string());
 
     let mut root = serde_yaml::Mapping::new();
@@ -1358,7 +1360,7 @@ pub fn compile_runtime_yaml(
     }
 
     let mut profile = serde_yaml::Mapping::new();
-    profile.insert("store-selected".into(), true.into());
+    profile.insert("store-selected".into(), false.into());
     profile.insert("store-fake-ip".into(), true.into());
     root.insert("profile".into(), serde_yaml::Value::Mapping(profile));
 
@@ -1483,10 +1485,11 @@ pub fn compile_runtime_yaml(
     let mut ai_select = serde_yaml::Mapping::new();
     ai_select.insert("name".into(), "AI-SERVICES".into());
     ai_select.insert("type".into(), "select".into());
-    let mut ai_members = compatible_nodes;
-    if failover_active && ai_members.len() >= 2 {
+    let mut ai_members = Vec::with_capacity(compatible_nodes.len() + 3);
+    if use_auto_failover {
         ai_members.push("AUTO-FAILOVER".to_string());
     }
+    ai_members.extend(compatible_nodes);
     ai_members.push("PROXY".to_string());
     ai_members.push("DIRECT".to_string());
     ai_select.insert(
@@ -1828,6 +1831,36 @@ proxies:
         assert!(compiled.yaml.contains("proxy-server-nameserver"));
         assert!(compiled.yaml.contains("fallback-filter:"));
         assert!(compiled.yaml.contains("geoip: false"));
+        assert!(compiled.yaml.contains("store-selected: false"));
+
+        // Verify AUTO-FAILOVER is placed first in both PROXY and AI-SERVICES when enabled
+        let compiled_failover = compile_runtime_yaml(
+            &routes,
+            &[],
+            RoutingMode::SmartSplit,
+            Some("r-sub-dup001"),
+            false,
+            true,
+            17902,
+            11056,
+            "/tmp/test-mihomo-failover.sock",
+            Some("fixed-secret"),
+        )
+        .unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&compiled_failover.yaml).unwrap();
+        let groups = doc.get("proxy-groups").and_then(|v| v.as_sequence()).unwrap();
+        for gname in ["PROXY", "AI-SERVICES"] {
+            let grp = groups
+                .iter()
+                .find(|g| g.get("name").and_then(|v| v.as_str()) == Some(gname))
+                .unwrap();
+            let first = grp
+                .get("proxies")
+                .and_then(|v| v.as_sequence())
+                .and_then(|s| s.first())
+                .and_then(|v| v.as_str());
+            assert_eq!(first, Some("AUTO-FAILOVER"), "{gname} must prioritize AUTO-FAILOVER first");
+        }
     }
 
     #[test]

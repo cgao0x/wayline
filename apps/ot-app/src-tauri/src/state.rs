@@ -12,7 +12,7 @@ use ot_core::{AppError, AppResult, BusEvent, Database, EventBus};
 use ot_ipc_proto::CoreStartParams;
 use ot_net::compiler::{
     compile_runtime_yaml, detect_default_physical_interface, detect_external_tun_interface,
-    probe_available_dns_port, probe_available_mixed_port,
+    probe_available_dns_port, probe_available_mixed_port, resolve_route_proxy_names,
 };
 use ot_net::{default_daemon_endpoint, DaemonClient, HeartbeatController, MihomoClient};
 use ot_ssh::{PtySessionManager, SshPool};
@@ -33,6 +33,7 @@ enum SystemProxyBackup {
     #[cfg(all(unix, not(target_os = "macos")))]
     Linux {
         prev_gnome_mode: Option<String>,
+        prev_gnome_http_enabled: Option<String>,
         prev_gnome_http_host: Option<String>,
         prev_gnome_http_port: Option<String>,
         prev_gnome_https_host: Option<String>,
@@ -367,6 +368,7 @@ impl AppState {
 
             match self.try_start_daemon_tun(&compiled_tun).await {
                 Ok(client) => {
+                    self.sync_selector_target(&client, &settings, &routes, &rules).await;
                     *self.mihomo.write().await = Some(client);
                     *self.prev_traffic_sample.lock().await = None;
                     self.daemon_managed.store(true, Ordering::SeqCst);
@@ -402,16 +404,47 @@ impl AppState {
             None,
         )?;
 
-        self.start_local_mihomo(
-            &compiled.yaml,
-            &compiled.controller_addr,
-            &compiled.controller_secret,
-            true,
-            mixed_port,
-            dns_port,
-        )
-        .await?;
+        let client = self
+            .start_local_mihomo(
+                &compiled.yaml,
+                &compiled.controller_addr,
+                &compiled.controller_secret,
+                true,
+                mixed_port,
+                dns_port,
+            )
+            .await?;
+        self.sync_selector_target(&client, &settings, &routes, &rules)
+            .await;
         Ok(())
+    }
+
+    async fn sync_selector_target(
+        &self,
+        client: &MihomoClient,
+        settings: &ot_core::models::AppSettingsDto,
+        routes: &[ot_core::models::RouteRecord],
+        rules: &[ot_core::models::TrafficRuleDto],
+    ) {
+        let ru5_enabled = rules
+            .iter()
+            .find(|r| r.id == "ru5")
+            .map(|r| r.enabled)
+            .unwrap_or(true);
+        let failover_active = settings.auto_failover && ru5_enabled && routes.len() >= 2;
+        let target = if failover_active {
+            "AUTO-FAILOVER".to_string()
+        } else {
+            let name_map = resolve_route_proxy_names(routes);
+            settings
+                .active_route_id
+                .as_deref()
+                .and_then(|id| name_map.get(id).cloned())
+                .or_else(|| routes.first().and_then(|r| name_map.get(&r.route.id).cloned()))
+                .unwrap_or_else(|| "DIRECT".to_string())
+        };
+        let _ = client.select_proxy("PROXY", &target).await;
+        let _ = client.select_proxy("AI-SERVICES", &target).await;
     }
 
     async fn try_start_daemon_tun(
@@ -515,10 +548,16 @@ impl AppState {
 
         if is_daemon {
             self.daemon.core_reload(compiled.yaml).await?;
+            if let Some(client) = existing_client {
+                self.sync_selector_target(&client, &settings, &routes, &rules)
+                    .await;
+            }
         } else {
             let _ = self.update_runtime_config_file(&compiled.yaml)?;
             if let Some(client) = existing_client {
                 client.reload_config(&compiled.yaml).await?;
+                self.sync_selector_target(&client, &settings, &routes, &rules)
+                    .await;
             }
         }
 
@@ -1170,6 +1209,7 @@ mod linux_proxy {
 
     pub fn enable(port: u16) -> AppResult<SystemProxyBackup> {
         let prev_gnome_mode = query_gsettings("org.gnome.system.proxy", "mode");
+        let prev_gnome_http_enabled = query_gsettings("org.gnome.system.proxy.http", "enabled");
         let prev_gnome_http_host = query_gsettings("org.gnome.system.proxy.http", "host");
         let prev_gnome_http_port = query_gsettings("org.gnome.system.proxy.http", "port");
         let prev_gnome_https_host = query_gsettings("org.gnome.system.proxy.https", "host");
@@ -1188,6 +1228,8 @@ mod linux_proxy {
 
         for args in [
             vec!["set", "org.gnome.system.proxy", "mode", "manual"],
+            vec!["set", "org.gnome.system.proxy", "use-same-proxy", "false"],
+            vec!["set", "org.gnome.system.proxy.http", "enabled", "true"],
             vec!["set", "org.gnome.system.proxy.http", "host", "127.0.0.1"],
             vec!["set", "org.gnome.system.proxy.http", "port", &port_str],
             vec!["set", "org.gnome.system.proxy.https", "host", "127.0.0.1"],
@@ -1229,6 +1271,7 @@ mod linux_proxy {
 
         Ok(SystemProxyBackup::Linux {
             prev_gnome_mode,
+            prev_gnome_http_enabled,
             prev_gnome_http_host,
             prev_gnome_http_port,
             prev_gnome_https_host,
@@ -1246,6 +1289,7 @@ mod linux_proxy {
     pub fn restore(backup: &SystemProxyBackup) {
         if let SystemProxyBackup::Linux {
             prev_gnome_mode,
+            prev_gnome_http_enabled,
             prev_gnome_http_host,
             prev_gnome_http_port,
             prev_gnome_https_host,
@@ -1262,6 +1306,10 @@ mod linux_proxy {
             let target_mode = prev_gnome_mode.as_deref().unwrap_or("none");
             let _ = Command::new("gsettings")
                 .args(["set", "org.gnome.system.proxy", "mode", target_mode])
+                .status();
+            let target_http_enabled = prev_gnome_http_enabled.as_deref().unwrap_or("false");
+            let _ = Command::new("gsettings")
+                .args(["set", "org.gnome.system.proxy.http", "enabled", target_http_enabled])
                 .status();
             if let Some(v) = prev_gnome_http_host {
                 let _ = Command::new("gsettings")

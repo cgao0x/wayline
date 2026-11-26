@@ -55,21 +55,32 @@ pub async fn net_select_route(
     })?;
 
     if state.connected.load(Ordering::SeqCst) {
+        let settings = state.db.get_settings()?;
         let all_routes = state.db.list_routes_with_ir()?;
-        let name_map = resolve_route_proxy_names(&all_routes);
-        let fallback_name = if route.has_cf_fallback {
-            format!("{} (Tunnel 双路)", route.short_name)
+        let rules = state.db.list_rules()?;
+        let ru5_enabled = rules
+            .iter()
+            .find(|r| r.id == "ru5")
+            .map(|r| r.enabled)
+            .unwrap_or(true);
+        if settings.auto_failover && ru5_enabled && all_routes.len() >= 2 {
+            state.reload_active_mihomo_config().await?;
         } else {
-            route.name.clone()
-        };
-        let target_name = name_map
-            .get(&route.id)
-            .cloned()
-            .unwrap_or(fallback_name);
+            let name_map = resolve_route_proxy_names(&all_routes);
+            let fallback_name = if route.has_cf_fallback {
+                format!("{} (Tunnel 双路)", route.short_name)
+            } else {
+                route.name.clone()
+            };
+            let target_name = name_map
+                .get(&route.id)
+                .cloned()
+                .unwrap_or(fallback_name);
 
-        if let Some(client) = state.mihomo.read().await.as_ref() {
-            client.select_proxy("PROXY", &target_name).await?;
-            client.select_proxy("AI-SERVICES", &target_name).await?;
+            if let Some(client) = state.mihomo.read().await.as_ref() {
+                client.select_proxy("PROXY", &target_name).await?;
+                client.select_proxy("AI-SERVICES", &target_name).await?;
+            }
         }
     }
 
