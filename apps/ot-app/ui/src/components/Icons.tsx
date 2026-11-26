@@ -1,4 +1,4 @@
-export function BrandMark({ size = 20 }: { size?: number }) {
+export function BrandMark({ size = 24 }: { size?: number }) {
   return (
     <svg
       className="svg-icon brand-mark"

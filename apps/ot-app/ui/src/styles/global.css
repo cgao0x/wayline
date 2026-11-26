@@ -730,7 +730,7 @@ select.field-input option {
 
 .rail-brand-text {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
 }
@@ -741,17 +741,11 @@ select.field-input option {
 }
 
 .rail-version {
-  display: inline-flex;
-  align-items: center;
   flex-shrink: 0;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
   letter-spacing: 0;
-  background: var(--version-bg);
-  border: 1px solid var(--version-border);
   color: var(--version-ink);
   white-space: nowrap;
 }
@@ -775,11 +769,7 @@ select.field-input option {
 }
 
 [data-os="macos"] .rail-version {
-  font-size: 9.5px;
-  line-height: 1.2;
-  padding: 0;
-  border: none;
-  background: transparent;
+  font-size: 10px;
 }
 
 .rail-scroll {
@@ -3432,11 +3422,7 @@ select.field-input {
   }
 
   .rail-version {
-    font-size: 9.5px;
-    line-height: 1.2;
-    padding: 0;
-    border: none;
-    background: transparent;
+    font-size: 10px;
   }
 
   .workspace-header {

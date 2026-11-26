@@ -35,14 +35,12 @@
   --btn-primary-hover: #2E2E30;
   --btn-primary-ink: #FFFFFF;
 
-  /* Desktop Brand Icon & Version Badge (Light) */
+  /* Desktop Brand Icon & Version Text (Light) */
   --brand-tile-bg: #0F141E;
   --brand-tile-border: rgba(15, 20, 30, 0.14);
   --brand-ring: #F1F3F8;
   --brand-core: #2563EB;
-  --version-bg: rgba(23, 23, 23, 0.05);
-  --version-border: rgba(23, 23, 23, 0.10);
-  --version-ink: #525252;
+  --version-ink: #6B6B70;
 
   /* Semantic Status */
   --ok: #16A34A;
@@ -138,14 +136,12 @@
   --btn-primary-hover: #FFFFFF;
   --btn-primary-ink: #111112;
 
-  /* Desktop Brand Icon & Version Badge (Dark — lifted squircle + rim for contrast on #0F0F10) */
+  /* Desktop Brand Icon & Version Text (Dark — lifted squircle + rim for contrast on #0F0F10) */
   --brand-tile-bg: #1A2130;
   --brand-tile-border: rgba(241, 243, 248, 0.18);
   --brand-ring: #F1F3F8;
   --brand-core: #3B82F6;
-  --version-bg: rgba(237, 237, 237, 0.06);
-  --version-border: rgba(237, 237, 237, 0.12);
-  --version-ink: #A1A1A6;
+  --version-ink: #9A9AA0;
 
   /* Desaturated Dark Status Tones */
   --ok: #4CC38A;

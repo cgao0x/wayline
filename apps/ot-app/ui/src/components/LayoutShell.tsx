@@ -278,7 +278,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     className="rail-brand-collapsed-trigger"
                     title={`OpenTruth ${appVersionLabel}`}
                   >
-                    <BrandMark size={22} />
+                    <BrandMark size={26} />
                   </span>
                 </Tooltip.Trigger>
                 <Tooltip.Portal>
@@ -312,7 +312,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     />
                   </div>
                   <div className="rail-wordmark">
-                    <BrandMark size={20} />
+                    <BrandMark size={24} />
                     <div className="rail-brand-text">
                       <span className="rail-brand-name">OpenTruth</span>
                       <span className="rail-version mono">{appVersionLabel}</span>
