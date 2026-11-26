@@ -764,6 +764,7 @@ export const AiSidecar: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-primary"
+                            disabled={aiStreaming}
                             onClick={() =>
                               void approveAiPlan(plan.plan_id, plan.command_sha256)
                             }

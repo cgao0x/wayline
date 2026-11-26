@@ -235,15 +235,28 @@ impl AiOrchestrator {
             return Ok(());
         }
 
-        let (plan, stored) = self.validate_and_build_plan(
+        let plan_now = Utc::now().timestamp();
+        let (mut plan, mut stored) = self.validate_and_build_plan(
             session_id,
             model_id,
             prompt,
             &scope,
             &targets,
             &shell_blocks,
-            now,
+            plan_now,
         )?;
+
+        // Backend-enforced auto-execution policy check BEFORE persisting & emitting
+        // `PlanProposed`, so auto-run plans never flash `PendingApproval` in UI.
+        let settings = self.db.get_settings()?;
+        let auto_readonly =
+            plan.risk == RiskLevel::ReadOnly && (settings.readonly_auto || !settings.require_approval);
+        let auto_unrestricted = plan.risk == RiskLevel::Mutation && !settings.require_approval;
+        let will_auto_run = auto_readonly || auto_unrestricted;
+        if will_auto_run {
+            plan.status = PlanStatus::Running;
+            stored.plan.status = PlanStatus::Running;
+        }
 
         let ai_msg = AiMessageDto {
             id: ai_msg_id.clone(),
@@ -261,13 +274,7 @@ impl AiOrchestrator {
             plan: plan.clone(),
         });
 
-        // Backend-enforced auto-execution policy check.
-        let settings = self.db.get_settings()?;
-        let auto_readonly =
-            plan.risk == RiskLevel::ReadOnly && (settings.readonly_auto || !settings.require_approval);
-        let auto_unrestricted = plan.risk == RiskLevel::Mutation && !settings.require_approval;
-
-        if auto_readonly || auto_unrestricted {
+        if will_auto_run {
             let decision = if auto_readonly {
                 ApprovalDecision::AutoReadonly
             } else {
@@ -742,6 +749,13 @@ impl AiOrchestrator {
                     .get(idx)
                     .cloned()
                     .unwrap_or_else(|| sid.clone());
+                emit_log(
+                    &mut stored.plan,
+                    on_event,
+                    &sname,
+                    "info",
+                    "正在连接目标主机并执行命令…",
+                );
                 match self
                     .exec_single_host_cancellable(sid, &stored.plan.command, &token)
                     .await
@@ -963,7 +977,7 @@ impl AiOrchestrator {
         }
 
         let now = Utc::now().timestamp();
-        let (followup_plan, followup_stored) = match self.validate_and_build_plan(
+        let (mut followup_plan, mut followup_stored) = match self.validate_and_build_plan(
             &stored.session_id,
             &stored.model_used,
             effective_goal,
@@ -986,6 +1000,16 @@ impl AiOrchestrator {
             }
         };
 
+        // Follow-up plans only auto-run if strictly ReadOnly and auto-readonly is enabled;
+        // Mutation commands ALWAYS require explicit manual approval in follow-ups.
+        let settings = self.db.get_settings()?;
+        let auto_readonly = followup_plan.risk == RiskLevel::ReadOnly
+            && (settings.readonly_auto || !settings.require_approval);
+        if auto_readonly {
+            followup_plan.status = PlanStatus::Running;
+            followup_stored.plan.status = PlanStatus::Running;
+        }
+
         self.db.append_ai_message(&AiMessageDto {
             id: analysis_msg_id.clone(),
             session_id: stored.session_id.clone(),
@@ -1001,11 +1025,6 @@ impl AiOrchestrator {
             plan: followup_plan.clone(),
         });
 
-        // Follow-up plans only auto-run if strictly ReadOnly and auto-readonly is enabled;
-        // Mutation commands ALWAYS require explicit manual approval in follow-ups.
-        let settings = self.db.get_settings()?;
-        let auto_readonly = followup_plan.risk == RiskLevel::ReadOnly
-            && (settings.readonly_auto || !settings.require_approval);
         if auto_readonly {
             self.execute_stored_plan(
                 followup_stored,

@@ -1285,7 +1285,6 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     const handleStreamEvent = (evt: AiStreamEvent) => {
       if (evt.event === 'error') {
         appendErrorToSession(evt.data.message);
-        get().pushToast(evt.data.message, 'err', 'ai');
         return;
       }
       set((s) => ({
@@ -1312,7 +1311,6 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     } catch (err) {
       const msg = extractErrorMessage(err);
       appendErrorToSession(msg);
-      get().pushToast(msg, 'err', 'ai');
       // Refresh audit logs because POLICY_FORBIDDEN writes an audit record
       void get().loadAuditLogs();
     } finally {
@@ -1326,28 +1324,38 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         sess.messages.some((m) => m.plan?.plan_id === planId)
       )?.id ?? get().activeSessionId;
 
-    set({ aiStreaming: true });
+    set((s) => ({
+      aiStreaming: true,
+      aiSessions: s.aiSessions.map((sess) =>
+        sess.id === ownerSessionId
+          ? {
+              ...sess,
+              messages: sess.messages.map((m) =>
+                m.plan?.plan_id === planId
+                  ? { ...m, plan: { ...m.plan, status: 'running' } }
+                  : m
+              ),
+            }
+          : sess
+      ),
+    }));
     let streamErrorAppended = false;
+    const appendPlanError = (reason: string) => {
+      if (streamErrorAppended) return;
+      streamErrorAppended = true;
+      const errMsg = buildAiErrorMessage(ownerSessionId, reason, '', null);
+      set((s) => ({
+        aiSessions: s.aiSessions.map((sess) =>
+          sess.id === ownerSessionId
+            ? { ...sess, messages: [...sess.messages, errMsg] }
+            : sess
+        ),
+      }));
+    };
     try {
       await bridge.ai_approve_plan(planId, expectedSha256, (evt) => {
         if (evt.event === 'error') {
-          if (!streamErrorAppended) {
-            streamErrorAppended = true;
-            const errMsg = buildAiErrorMessage(
-              ownerSessionId,
-              evt.data.message,
-              '',
-              null
-            );
-            set((s) => ({
-              aiSessions: s.aiSessions.map((sess) =>
-                sess.id === ownerSessionId
-                  ? { ...sess, messages: [...sess.messages, errMsg] }
-                  : sess
-              ),
-            }));
-          }
-          get().pushToast(evt.data.message, 'err', 'ai');
+          appendPlanError(evt.data.message);
           return;
         }
         set((s) => ({
@@ -1371,7 +1379,8 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         }
       });
     } catch (err) {
-      get().pushToast(extractErrorMessage(err), 'err', 'ai');
+      appendPlanError(extractErrorMessage(err));
+      void get().loadAiSessions();
     } finally {
       set({ aiStreaming: false });
     }
