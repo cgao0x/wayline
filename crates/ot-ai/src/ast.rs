@@ -156,7 +156,16 @@ fn walk_ast<'a>(node: Node<'a>, ctx: &mut WalkContext<'a>) {
                 return;
             }
         }
-        "file_redirect" | "heredoc_redirect" | "herestring_redirect" => {
+        "file_redirect" => {
+            let txt = ctx.text(node).trim();
+            if txt.contains('>') && !is_safe_readonly_redirect(txt) {
+                ctx.has_write_redirect = true;
+                ctx.all_commands_readonly = false;
+                ctx.ast_summary
+                    .push(format!("write redirection detected: {txt}"));
+            }
+        }
+        "heredoc_redirect" | "herestring_redirect" => {
             let txt = ctx.text(node).trim();
             if txt.contains('>') {
                 ctx.has_write_redirect = true;
@@ -341,7 +350,7 @@ fn inspect_simple_command<'a>(cmd_node: Node<'a>, ctx: &mut WalkContext<'a>) {
     let has_general_mutation_flag = args.iter().any(|a| {
         MUTATION_FLAGS.contains(a)
             || ((*a == "-i" || (a.starts_with("-i") && bin != "grep" && bin != "ls" && bin != "ss"))
-                && !matches!(bin, "grep" | "egrep" | "fgrep" | "ip" | "ls" | "ss"))
+                && !matches!(bin, "grep" | "egrep" | "fgrep" | "ip" | "ls" | "ss" | "hostname"))
             || ((*a == "-o" || a.starts_with("-o"))
                 && !matches!(bin, "grep" | "egrep" | "fgrep" | "ip"))
     });
@@ -545,10 +554,34 @@ fn is_protected_destructive_path(raw: &str) -> bool {
         .any(|prefix| clean == *prefix || clean.starts_with(&format!("{prefix}/")))
 }
 
+fn is_safe_readonly_redirect(txt: &str) -> bool {
+    let compact: String = txt.chars().filter(|c| !c.is_whitespace()).collect();
+    matches!(
+        compact.as_str(),
+        "2>/dev/null"
+            | "1>/dev/null"
+            | ">/dev/null"
+            | "&>/dev/null"
+            | "2>>/dev/null"
+            | "1>>/dev/null"
+            | ">>/dev/null"
+            | "2>&1"
+            | "1>&2"
+            | ">&2"
+            | ">&1"
+    )
+}
+
 fn is_whitelisted_readonly(bin: &str, args: &[&str]) -> bool {
     match bin {
         "uptime" | "free" | "df" | "ss" | "ps" | "uname" | "whoami" | "pwd" | "ls" | "echo"
-        | "wc" | "cut" | "uniq" | "nproc" | "lsblk" => true,
+        | "wc" | "cut" | "uniq" | "nproc" | "lsblk" | "id" | "cat" | "stat" | "lscpu" => true,
+        "hostname" => !args
+            .iter()
+            .any(|a| !a.starts_with('-') || *a == "-F" || a.starts_with("--file")),
+        "date" => !args
+            .iter()
+            .any(|a| *a == "-s" || a.starts_with("-s") || a.starts_with("--set")),
         "head" => true,
         "tail" => !args
             .iter()
@@ -559,15 +592,30 @@ fn is_whitelisted_readonly(bin: &str, args: &[&str]) -> bool {
             .any(|a| *a == "-o" || a.starts_with("-o") || a.starts_with("--output")),
         "ip" => is_readonly_ip_args(args),
         "nginx" => args.contains(&"-t"),
-        "systemctl" => matches!(args.first().copied(), Some("status" | "is-active")),
+        "systemctl" => {
+            let first_subcmd = args.iter().copied().find(|a| !a.starts_with('-'));
+            match first_subcmd {
+                Some("status" | "is-active" | "is-enabled" | "list-units" | "list-unit-files") => {
+                    true
+                }
+                None => args.contains(&"--failed"),
+                _ => false,
+            }
+        }
         "journalctl" => {
             !args.contains(&"--flush")
                 && !args.contains(&"--rotate")
                 && !args.iter().any(|a| a.starts_with("--vacuum"))
         }
         "docker" => match args.first().copied() {
-            Some("ps") => true,
+            Some("ps" | "inspect" | "info" | "version" | "images") => true,
             Some("stats") => args.contains(&"--no-stream"),
+            Some("logs") => !args.iter().any(|a| {
+                *a == "-f"
+                    || *a == "--follow"
+                    || a.starts_with("--follow=")
+                    || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('f'))
+            }),
             _ => false,
         },
         "openssl" => args.first().copied() == Some("x509") && args.contains(&"-noout"),
@@ -726,6 +774,85 @@ mod tests {
         assert_eq!(
             classify_bash_command("sudo systemctl status nginx").risk,
             RiskLevel::ReadOnly
+        );
+    }
+
+    #[test]
+    fn allows_safe_stream_discard_redirects_and_extended_readonly_diagnostics() {
+        // Safe stream-discard / fd-merge redirects on ReadOnly commands -> ReadOnly
+        assert_eq!(
+            classify_bash_command("docker ps 2>/dev/null").risk,
+            RiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_bash_command("ss -tulnp >/dev/null 2>&1 && cat /etc/os-release 1>&2").risk,
+            RiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_bash_command("systemctl status nginx &>/dev/null").risk,
+            RiskLevel::ReadOnly
+        );
+
+        // Ordinary file write redirects MUST stay Mutation
+        assert_eq!(
+            classify_bash_command("cat /etc/hosts > /tmp/hosts.bak").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("ls -la 2>/tmp/err.log").risk,
+            RiskLevel::Mutation
+        );
+
+        // Extended readonly utilities & systemctl subcommands -> ReadOnly
+        assert_eq!(
+            classify_bash_command(
+                "hostname && hostname -i && date && id && cat /etc/os-release && stat /etc/passwd && lscpu"
+            )
+            .risk,
+            RiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_bash_command(
+                "systemctl is-enabled nginx && systemctl list-units --state=failed && systemctl list-unit-files && systemctl --failed"
+            )
+            .risk,
+            RiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_bash_command("hostname hacked-host").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("date -s '2026-01-01 00:00:00'").risk,
+            RiskLevel::Mutation
+        );
+
+        // Docker readonly diagnostics vs streaming follow
+        assert_eq!(
+            classify_bash_command("docker logs --tail 50 my-nginx 2>&1").risk,
+            RiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_bash_command("docker inspect my-nginx && docker info && docker version && docker images").risk,
+            RiskLevel::ReadOnly
+        );
+        assert_eq!(
+            classify_bash_command("docker logs -f my-nginx").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("docker logs --follow my-nginx").risk,
+            RiskLevel::Mutation
+        );
+        assert_eq!(
+            classify_bash_command("docker logs -tf my-nginx").risk,
+            RiskLevel::Mutation
+        );
+
+        // Forbidden guards must remain intact
+        assert_eq!(
+            classify_bash_command("docker logs --tail 50 $(whoami)").risk,
+            RiskLevel::Forbidden
         );
     }
 }

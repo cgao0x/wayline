@@ -2,7 +2,7 @@ use futures_util::StreamExt;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::json;
 
-use ot_core::models::SecretKind;
+use ot_core::models::{HostScope, SecretKind, ServerOverview};
 use ot_core::{AppError, AppResult};
 use ot_ssh::pty::strip_ansi_sequences;
 use ot_sync::SecretStore;
@@ -83,6 +83,98 @@ pub fn wrap_untrusted_host_output(raw: &str) -> String {
     )
 }
 
+/// Build a dynamic system prompt combining `HARDENED_SYSTEM_PROMPT` with live
+/// `[TARGET_INFRASTRUCTURE]` metadata (host OS, specs, services, and Docker container hints).
+pub fn build_system_prompt(targets: &[ServerOverview], scope: &HostScope) -> String {
+    let mut prompt = String::from(HARDENED_SYSTEM_PROMPT);
+    prompt.push_str("\n\n[TARGET_INFRASTRUCTURE]\n");
+
+    match scope {
+        HostScope::All => {
+            prompt.push_str(&format!(
+                "当前操作范围：@all 多主机集群模式（共 {} 台目标主机）。请给出在全部目标主机上均可安全执行的兼容命令。\n",
+                targets.len()
+            ));
+        }
+        HostScope::Single(sid) => {
+            prompt.push_str(&format!(
+                "当前操作范围：单台目标主机（server_id={sid}）。\n"
+            ));
+        }
+    }
+
+    if targets.is_empty() {
+        prompt.push_str(
+            "当前未匹配到目标主机元数据；若需要诊断，请提示用户先添加或选择目标主机。\n",
+        );
+        return prompt;
+    }
+
+    for srv in targets {
+        prompt.push_str(&format!(
+            "- 主机 `{}` (id: `{}`) | 地址: `{}:{}` | 用户: `{}` | 系统: `{}` | 规格: `{}` | 状态: `{}` | CPU: {:.1}% | 内存: {}/{} MB | 磁盘: {}/{} GB\n",
+            srv.name,
+            srv.id,
+            srv.host,
+            srv.port,
+            srv.username,
+            srv.os_name,
+            srv.spec,
+            srv.status,
+            srv.cpu_pct,
+            srv.mem_used_mb,
+            srv.mem_total_mb,
+            srv.disk_used_gb,
+            srv.disk_total_gb,
+        ));
+
+        let os_lower = srv.os_name.to_ascii_lowercase();
+        let non_standard_os = os_lower.trim().is_empty()
+            || os_lower.contains("unknown")
+            || os_lower.contains("alpine")
+            || os_lower.contains("busybox")
+            || os_lower.contains("sandbox")
+            || os_lower.contains("container")
+            || os_lower.contains("docker")
+            || os_lower.contains("scratch");
+
+        if srv.services.is_empty() {
+            prompt.push_str(
+                "  - 已发现服务: （空）。注意：目标主机可能无 systemd 或为非标准/沙箱环境，切勿假定必定有 `systemctl`；请优先使用兼容检测或 `ps aux`、`ss -tulnp`、`docker ps -a`。\n",
+            );
+        } else {
+            prompt.push_str("  - 已发现服务与容器:\n");
+            let mut has_docker_container = false;
+            for svc in &srv.services {
+                if svc.listen_port == "container" {
+                    has_docker_container = true;
+                    prompt.push_str(&format!(
+                        "    * `{}` [Docker 容器] | status={} | detail={}\n",
+                        svc.name, svc.status, svc.status_text
+                    ));
+                } else {
+                    prompt.push_str(&format!(
+                        "    * `{}` [系统服务, port={}] | status={} | detail={}\n",
+                        svc.name, svc.listen_port, svc.status, svc.status_text
+                    ));
+                }
+            }
+            if has_docker_container {
+                prompt.push_str(
+                    "  - Docker 容器运维约束：对于标注为 `Docker 容器` 的服务，必须使用 `docker logs --tail 80 <name>`、`docker ps -a`、`docker inspect <name>`，严禁生成 `systemctl` 或 `journalctl` 命令！\n",
+                );
+            }
+            if non_standard_os {
+                prompt.push_str(
+                    "  - 非标准发行版/沙箱环境提示：请优先使用兼容检测或 `ps aux`、`ss -tulnp`、`docker ps -a`，切勿假定必定有 `systemctl`。\n",
+                );
+            }
+        }
+    }
+
+    prompt
+}
+
 /// Stream text deltas from the selected AI provider (`Gemini`, `Claude`, `OpenAI`, or `Ollama`)
 /// over HTTP SSE, loading API credentials exclusively from OS Keyring via `SecretStore`.
 pub async fn stream_chat_completion<F>(
@@ -107,10 +199,36 @@ where
 }
 
 /// Stream text deltas from the selected AI provider including recent `(role, content)`
-/// conversation history turns, using byte-buffered SSE line decoding.
+/// conversation history turns, using `HARDENED_SYSTEM_PROMPT`.
 pub async fn stream_chat_completion_with_history<F>(
     secrets: &SecretStore,
     model_id: &str,
+    history: &[(String, String)],
+    user_prompt: &str,
+    attached_terminal_ctx: Option<&str>,
+    on_delta: F,
+) -> AppResult<String>
+where
+    F: FnMut(String) + Send,
+{
+    stream_chat_completion_with_system(
+        secrets,
+        model_id,
+        HARDENED_SYSTEM_PROMPT,
+        history,
+        user_prompt,
+        attached_terminal_ctx,
+        on_delta,
+    )
+    .await
+}
+
+/// Stream text deltas from the selected AI provider using an explicit `system_prompt`
+/// and recent `(role, content)` conversation history turns, using byte-buffered SSE line decoding.
+pub async fn stream_chat_completion_with_system<F>(
+    secrets: &SecretStore,
+    model_id: &str,
+    system_prompt: &str,
     history: &[(String, String)],
     user_prompt: &str,
     attached_terminal_ctx: Option<&str>,
@@ -179,7 +297,7 @@ where
                 })
                 .collect();
             client.post(url).json(&json!({
-                "systemInstruction": { "parts": [{ "text": HARDENED_SYSTEM_PROMPT }] },
+                "systemInstruction": { "parts": [{ "text": system_prompt }] },
                 "contents": contents
             }))
         }
@@ -205,9 +323,9 @@ where
                 .header("anthropic-version", "2023-06-01")
                 .json(&json!({
                     "model": claude_model,
-                    "max_tokens": 1024,
+                    "max_tokens": 2048,
                     "stream": true,
-                    "system": HARDENED_SYSTEM_PROMPT,
+                    "system": system_prompt,
                     "messages": messages
                 }))
         }
@@ -218,7 +336,7 @@ where
             let openai_model = read_optional_secret(secrets, "openai_model")?
                 .unwrap_or_else(|| "gpt-4o".to_string());
             let endpoint = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-            let mut messages = vec![json!({ "role": "system", "content": HARDENED_SYSTEM_PROMPT })];
+            let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
             for (role, content) in &turns {
                 messages.push(json!({ "role": role, "content": content }));
             }
@@ -237,7 +355,7 @@ where
                 .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
             let ollama_model = read_optional_secret(secrets, "ollama_model")?
                 .unwrap_or_else(|| "qwen2.5:14b".to_string());
-            let mut messages = vec![json!({ "role": "system", "content": HARDENED_SYSTEM_PROMPT })];
+            let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
             for (role, content) in &turns {
                 messages.push(json!({ "role": role, "content": content }));
             }
@@ -519,5 +637,98 @@ mod tests {
                 ("user".to_string(), "check cpu".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn builds_system_prompt_with_docker_container_and_systemd_distinction() {
+        use ot_core::models::ManagedServiceStatus;
+
+        let docker_host = ServerOverview {
+            id: "srv-docker".to_string(),
+            name: "edge-sandbox".to_string(),
+            region: "local".to_string(),
+            spec: "2C 4G".to_string(),
+            host: "127.0.0.1".to_string(),
+            port: 2222,
+            username: "root".to_string(),
+            os_name: "Alpine Linux Sandbox".to_string(),
+            cpu_pct: 12.5,
+            mem_used_mb: 512,
+            mem_total_mb: 4096,
+            disk_used_gb: 5,
+            disk_total_gb: 40,
+            load_1m: 0.3,
+            uptime_days: 3,
+            status: "online".to_string(),
+            services: vec![ManagedServiceStatus {
+                name: "my-nginx".to_string(),
+                listen_port: "container".to_string(),
+                uptime_label: "Up 2 hours".to_string(),
+                status: "active".to_string(),
+                status_text: "Up 2 hours".to_string(),
+            }],
+        };
+
+        let systemd_host = ServerOverview {
+            id: "srv-systemd".to_string(),
+            name: "prod-tokyo".to_string(),
+            region: "ap-northeast".to_string(),
+            spec: "4C 8G".to_string(),
+            host: "10.0.0.2".to_string(),
+            port: 22,
+            username: "ops".to_string(),
+            os_name: "Ubuntu 24.04 LTS".to_string(),
+            cpu_pct: 25.0,
+            mem_used_mb: 2048,
+            mem_total_mb: 8192,
+            disk_used_gb: 12,
+            disk_total_gb: 80,
+            load_1m: 0.7,
+            uptime_days: 45,
+            status: "online".to_string(),
+            services: vec![ManagedServiceStatus {
+                name: "nginx".to_string(),
+                listen_port: "443".to_string(),
+                uptime_label: "active".to_string(),
+                status: "active".to_string(),
+                status_text: "active (running)".to_string(),
+            }],
+        };
+
+        let prompt_docker = build_system_prompt(&[docker_host], &HostScope::Single("srv-docker".into()));
+        assert!(prompt_docker.contains("[TARGET_INFRASTRUCTURE]"));
+        assert!(prompt_docker.contains("Docker 容器"));
+        assert!(prompt_docker.contains("docker logs --tail 80"));
+        assert!(prompt_docker.contains("严禁生成 `systemctl` 或 `journalctl`"));
+        assert!(prompt_docker.contains("非标准发行版/沙箱环境"));
+
+        let prompt_systemd = build_system_prompt(&[systemd_host], &HostScope::Single("srv-systemd".into()));
+        assert!(prompt_systemd.contains("[TARGET_INFRASTRUCTURE]"));
+        assert!(prompt_systemd.contains("prod-tokyo"));
+        assert!(prompt_systemd.contains("[系统服务, port=443]"));
+        assert!(!prompt_systemd.contains("Docker 容器"));
+
+        let empty_host = ServerOverview {
+            id: "srv-empty".to_string(),
+            name: "bare-node".to_string(),
+            region: "us".to_string(),
+            spec: "1C 1G".to_string(),
+            host: "10.0.0.3".to_string(),
+            port: 22,
+            username: "root".to_string(),
+            os_name: "Unknown".to_string(),
+            cpu_pct: 1.0,
+            mem_used_mb: 100,
+            mem_total_mb: 1024,
+            disk_used_gb: 1,
+            disk_total_gb: 20,
+            load_1m: 0.0,
+            uptime_days: 1,
+            status: "online".to_string(),
+            services: vec![],
+        };
+        let prompt_empty = build_system_prompt(&[empty_host], &HostScope::All);
+        assert!(prompt_empty.contains("@all 多主机集群模式"));
+        assert!(prompt_empty.contains("切勿假定必定有 `systemctl`"));
     }
 }
