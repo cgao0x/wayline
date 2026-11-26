@@ -29,6 +29,7 @@ import {
   WinMinIcon,
 } from '@/components/Icons';
 import { AiSidecar } from '@/components/AiSidecar';
+import { InfoHint } from '@/components/InfoHint';
 import { ToastHost } from '@/components/ToastHost';
 import type { ActiveView } from '@/types/ipc';
 
@@ -206,7 +207,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       <header className="workspace-header">
         <div className="ws-title-area">
           <h1 className="ws-title">{headerMeta.title}</h1>
-          <span className="ws-subtitle">{headerMeta.subtitle}</span>
+          <InfoHint text={headerMeta.subtitle} side="bottom" />
         </div>
         <div className="ws-actions">
           <button

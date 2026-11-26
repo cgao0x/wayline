@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import * as Select from '@radix-ui/react-select';
 import * as Switch from '@radix-ui/react-switch';
+import * as Tooltip from '@radix-ui/react-tooltip';
 import { Check, ChevronDown, Pause, Play, Plus, Search, Trash2, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 import { useI18n, type I18nKey } from '@/i18n';
+import { InfoHint } from '@/components/InfoHint';
 import type { DiagStepEvent, TrafficPolicy } from '@/types/ipc';
 import '@/styles/views.css';
 
@@ -358,16 +360,26 @@ export const TrafficView: React.FC = () => {
 
       <div className="filter-bar">
         <div className="tab-strip">
-          <button
-            type="button"
-            className={`tab-link${trafficTab === 'connections' ? ' active' : ''}`}
-            onClick={() => setTrafficTab('connections')}
-          >
-            {t('traffic.tabConns', {
-              total: connections.length,
-              active: activeConnCount,
-            })}
-          </button>
+          <Tooltip.Root>
+            <Tooltip.Trigger asChild>
+              <button
+                type="button"
+                className={`tab-link${trafficTab === 'connections' ? ' active' : ''}`}
+                onClick={() => setTrafficTab('connections')}
+              >
+                {t('traffic.tabConns', {
+                  total: connections.length,
+                  active: activeConnCount,
+                })}
+              </button>
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Content className="radix-tooltip-content" side="bottom" sideOffset={6}>
+                {t('traffic.overrideHint')}
+                <Tooltip.Arrow className="radix-tooltip-arrow" />
+              </Tooltip.Content>
+            </Tooltip.Portal>
+          </Tooltip.Root>
           <button
             type="button"
             className={`tab-link${trafficTab === 'rules' ? ' active' : ''}`}
@@ -391,11 +403,7 @@ export const TrafficView: React.FC = () => {
               {addRuleOpen ? t('traffic.collapseForm') : t('traffic.addRule')}
             </span>
           </button>
-        ) : (
-          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-            {t('traffic.overrideHint')}
-          </span>
-        )}
+        ) : null}
       </div>
 
       {trafficTab === 'connections' ? (
@@ -672,6 +680,7 @@ export const TrafficView: React.FC = () => {
                 <div style={{ minWidth: 0 }}>
                   <div className="rule-name">
                     <span>{r.name}</span>
+                    {labelText && <InfoHint text={labelText} />}
                     <span
                       className={`policy-badge ${
                         r.policy === 'reject'
@@ -680,15 +689,11 @@ export const TrafficView: React.FC = () => {
                             ? 'pol-direct'
                             : 'pol-proxy'
                       }`}
-                      style={{ marginLeft: 8 }}
                     >
                       {t(policyLabelKey(r.policy))}
                     </span>
                   </div>
                   <div className="rule-desc">
-                    {labelText && (
-                      <span className="rule-desc-text">{labelText}</span>
-                    )}
                     <code className="rule-pattern-chip">{r.match_pattern}</code>
                   </div>
                 </div>

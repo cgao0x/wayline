@@ -266,28 +266,43 @@ export const ServersView: React.FC = () => {
 
         <div className="server-detail-body">
           <div className="server-subtabs">
-              <div className="tab-strip">
-                <button
-                  type="button"
-                  className={`tab-link${serverSubTab === 'services' ? ' active' : ''}`}
-                  onClick={() => setServerSubTab('services')}
-                >
-                  {t('servers.runningServices', { count: selectedServer.services.length })}
-                </button>
-                <button
-                  type="button"
-                  className={`tab-link${serverSubTab === 'shell' ? ' active' : ''}`}
-                  onClick={() => setServerSubTab('shell')}
-                >
-                  {t('servers.sshTerminal')}
-                </button>
-              </div>
-              <span className="server-subtabs-hint">
-                {serverSubTab === 'shell'
-                  ? t('servers.hintShell')
-                  : t('servers.hintServices')}
-              </span>
+            <div className="tab-strip">
+              <Tooltip.Root>
+                <Tooltip.Trigger asChild>
+                  <button
+                    type="button"
+                    className={`tab-link${serverSubTab === 'services' ? ' active' : ''}`}
+                    onClick={() => setServerSubTab('services')}
+                  >
+                    {t('servers.runningServices', { count: selectedServer.services.length })}
+                  </button>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content className="radix-tooltip-content" side="bottom" sideOffset={6}>
+                    {t('servers.hintServices')}
+                    <Tooltip.Arrow className="radix-tooltip-arrow" />
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+              <Tooltip.Root>
+                <Tooltip.Trigger asChild>
+                  <button
+                    type="button"
+                    className={`tab-link${serverSubTab === 'shell' ? ' active' : ''}`}
+                    onClick={() => setServerSubTab('shell')}
+                  >
+                    {t('servers.sshTerminal')}
+                  </button>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content className="radix-tooltip-content" side="bottom" sideOffset={6}>
+                    {t('servers.hintShell')}
+                    <Tooltip.Arrow className="radix-tooltip-arrow" />
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
             </div>
+          </div>
 
             <div
               className="server-terminal-stage"

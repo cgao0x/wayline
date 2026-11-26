@@ -1056,11 +1056,13 @@ select.field-input option {
 /* Radix Tooltip */
 .radix-tooltip-content {
   z-index: 90;
+  max-width: 280px;
+  white-space: normal;
   border-radius: 6px;
-  padding: 5px 9px;
+  padding: 6px 10px;
   font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.35;
+  font-weight: 400;
+  line-height: 1.45;
   color: var(--tooltip-ink);
   background: var(--tooltip-bg);
   border: 1px solid var(--tooltip-border);
@@ -1071,6 +1073,29 @@ select.field-input option {
 
 .radix-tooltip-arrow {
   fill: var(--tooltip-bg);
+}
+
+.info-hint-trigger {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  opacity: 0.72;
+  flex-shrink: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint),
+    background-color var(--dur-fast) var(--ease-out-quint);
+}
+
+.info-hint-trigger:hover,
+.info-hint-trigger:focus-visible {
+  opacity: 1;
+  color: var(--ink-primary);
+  background: var(--surface-hover);
 }
 
 /* Pane 2: Center Workspace */
@@ -1097,8 +1122,8 @@ select.field-input option {
 
 .ws-title-area {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -2017,6 +2042,10 @@ select.field-input option {
 }
 
 .setting-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 13px;
   font-weight: 500;
   color: var(--ink-primary);

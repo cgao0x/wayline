@@ -15,6 +15,7 @@ import {
 import { AVAILABLE_MODELS, bridge, isTauriRuntime } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
 import { detectSystemLocale, useI18n } from '@/i18n';
+import { InfoHint } from '@/components/InfoHint';
 import { shortcutLabel } from '@/components/Icons';
 import {
   AppErrorException,
@@ -364,8 +365,10 @@ export const SettingsView: React.FC = () => {
         <div className="settings-card">
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.themeTitle')}</div>
-              <div className="setting-sub">{t('settings.themeSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.themeTitle')}</span>
+                <InfoHint text={t('settings.themeSub')} />
+              </div>
             </div>
             <div
               className="seg-control"
@@ -389,11 +392,15 @@ export const SettingsView: React.FC = () => {
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.langTitle')}</div>
-              <div className="setting-sub">
-                {languagePreference === 'system'
-                  ? t('settings.langSubSystem', { resolved: detectedLocaleLabel })
-                  : t('settings.langSubFixed')}
+              <div className="setting-title">
+                <span>{t('settings.langTitle')}</span>
+                <InfoHint
+                  text={
+                    languagePreference === 'system'
+                      ? t('settings.langSubSystem', { resolved: detectedLocaleLabel })
+                      : t('settings.langSubFixed')
+                  }
+                />
               </div>
             </div>
             <div
@@ -435,8 +442,10 @@ export const SettingsView: React.FC = () => {
         <div className="settings-card">
           <div className="setting-row">
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div className="setting-title">{t('settings.syncEndpointTitle')}</div>
-              <div className="setting-sub">{t('settings.syncEndpointSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.syncEndpointTitle')}</span>
+                <InfoHint text={t('settings.syncEndpointSub')} />
+              </div>
             </div>
             <form className="secret-input-row" onSubmit={handleSaveSyncEndpoint}>
               <input
@@ -608,8 +617,10 @@ export const SettingsView: React.FC = () => {
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.defaultModel')}</div>
-              <div className="setting-sub">{t('settings.defaultModelSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.defaultModel')}</span>
+                <InfoHint text={t('settings.defaultModelSub')} />
+              </div>
             </div>
             <Select.Root
               value={aiModel}
@@ -653,15 +664,13 @@ export const SettingsView: React.FC = () => {
             <div className="setting-row">
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="setting-title">
-                  {providerHint.label} API Key
+                  <span>{providerHint.label} API Key</span>
+                  <InfoHint text={`OS Keyring (ai_key:${providerKeyId})`} />
                   {hasModelKey && (
-                    <span className="audit-badge ok" style={{ marginLeft: 8 }}>
+                    <span className="audit-badge ok">
                       {t('settings.keyringConfigured')}
                     </span>
                   )}
-                </div>
-                <div className="setting-sub">
-                  OS Keyring (ai_key:{providerKeyId})
                 </div>
               </div>
               <form className="secret-input-row" onSubmit={handleSaveApiKey}>
@@ -690,17 +699,17 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="setting-title">
-                {providerHint.label} Base URL
+                <span>{providerHint.label} Base URL</span>
+                <InfoHint text={providerHint.baseUrlSub} />
                 {hasSavedBaseUrl && (
-                  <span className="audit-badge ok" style={{ marginLeft: 8 }}>
+                  <span className="audit-badge ok">
                     {t('settings.customized')}
                   </span>
                 )}
               </div>
-              <div className="setting-sub">
-                {providerHint.baseUrlSub}
-                {savedBaseUrlEcho ? ` · ${savedBaseUrlEcho}` : ''}
-              </div>
+              {savedBaseUrlEcho && (
+                <div className="setting-sub mono">{savedBaseUrlEcho}</div>
+              )}
             </div>
             <form
               className="secret-input-row"
@@ -737,17 +746,17 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="setting-title">
-                {providerHint.label} Model ID
+                <span>{providerHint.label} Model ID</span>
+                <InfoHint text={providerHint.modelSub} />
                 {hasSavedModel && (
-                  <span className="audit-badge ok" style={{ marginLeft: 8 }}>
+                  <span className="audit-badge ok">
                     {t('settings.customized')}
                   </span>
                 )}
               </div>
-              <div className="setting-sub">
-                {providerHint.modelSub}
-                {savedModelEcho ? ` · ${savedModelEcho}` : ''}
-              </div>
+              {savedModelEcho && (
+                <div className="setting-sub mono">{savedModelEcho}</div>
+              )}
             </div>
             <form
               className="secret-input-row"
@@ -782,8 +791,10 @@ export const SettingsView: React.FC = () => {
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.requireApproval')}</div>
-              <div className="setting-sub">{t('settings.requireApprovalSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.requireApproval')}</span>
+                <InfoHint text={t('settings.requireApprovalSub')} />
+              </div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -799,8 +810,10 @@ export const SettingsView: React.FC = () => {
 
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.readonlyAuto')}</div>
-              <div className="setting-sub">{t('settings.readonlyAutoSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.readonlyAuto')}</span>
+                <InfoHint text={t('settings.readonlyAutoSub')} />
+              </div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -824,8 +837,10 @@ export const SettingsView: React.FC = () => {
         <div className="settings-card">
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.tunTitle')}</div>
-              <div className="setting-sub">{t('settings.tunSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.tunTitle')}</span>
+                <InfoHint text={t('settings.tunSub')} />
+              </div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -840,8 +855,10 @@ export const SettingsView: React.FC = () => {
           </div>
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.failoverTitle')}</div>
-              <div className="setting-sub">{t('settings.failoverSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.failoverTitle')}</span>
+                <InfoHint text={t('settings.failoverSub')} />
+              </div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -857,13 +874,15 @@ export const SettingsView: React.FC = () => {
           <div className="setting-row">
             <div>
               <div className="setting-title">
-                {t('settings.keepaliveTitle', {
-                  mode: settings?.keepalive_on_exit
-                    ? t('settings.exitModeB')
-                    : t('settings.exitModeA'),
-                })}
+                <span>
+                  {t('settings.keepaliveTitle', {
+                    mode: settings?.keepalive_on_exit
+                      ? t('settings.exitModeB')
+                      : t('settings.exitModeA'),
+                  })}
+                </span>
+                <InfoHint text={t('settings.keepaliveSub')} />
               </div>
-              <div className="setting-sub">{t('settings.keepaliveSub')}</div>
             </div>
             <Switch.Root
               className="radix-switch-root"
@@ -878,8 +897,10 @@ export const SettingsView: React.FC = () => {
           </div>
           <div className="setting-row">
             <div>
-              <div className="setting-title">{t('settings.autoLaunchTitle')}</div>
-              <div className="setting-sub">{t('settings.autoLaunchSub')}</div>
+              <div className="setting-title">
+                <span>{t('settings.autoLaunchTitle')}</span>
+                <InfoHint text={t('settings.autoLaunchSub')} />
+              </div>
             </div>
             <Switch.Root
               className="radix-switch-root"
