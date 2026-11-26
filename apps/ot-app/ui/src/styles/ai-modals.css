@@ -1,0 +1,564 @@
+/* ==========================================================================
+   OpenTruth Client — AI Sidecar, Command Palette & Modals Stylesheet
+   Warp × Linear Copilot Craft + Emil Kowalski Motion + Vercel Guidelines
+   ========================================================================== */
+
+/* Shared Compact Button Modifier */
+.btn.btn-compact {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 5px;
+}
+
+/* Visually Hidden (Accessible Dialog Titles) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ==========================================================================
+   1. AI Sidecar (Warp × Linear Copilot)
+   ========================================================================== */
+
+.ai-sidecar .sidecar-head {
+  height: 46px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar-bg);
+}
+
+.ai-sidecar .sidecar-brand-icon {
+  color: var(--accent-text, var(--accent));
+  flex-shrink: 0;
+}
+
+.ai-sidecar .radix-select-trigger.host-trigger {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+  font-size: 12px;
+  line-height: 1;
+  font-family: var(--mono);
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .radix-select-trigger.host-trigger:hover,
+.ai-sidecar .radix-select-trigger.host-trigger[data-state="open"] {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.ai-sidecar .approval-tag.clickable {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink-secondary);
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .approval-tag.clickable:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.ai-sidecar .approval-tag.auto {
+  background: var(--warn-soft);
+  border-color: rgba(180, 83, 9, 0.25);
+  color: var(--warn);
+}
+
+[data-theme="dark"] .ai-sidecar .approval-tag.auto {
+  border-color: rgba(245, 158, 11, 0.28);
+}
+
+.ai-sidecar .icon-close-btn {
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+/* Seamless Session Switcher Bar */
+.ai-sidecar .sidecar-session-bar {
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+
+.ai-sidecar .radix-select-trigger.session-trigger {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .radix-select-trigger.session-trigger:hover,
+.ai-sidecar .radix-select-trigger.session-trigger[data-state="open"] {
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--ink-primary);
+}
+
+/* Stream & Overscroll Containment */
+.ai-sidecar .ai-stream {
+  overscroll-behavior: contain;
+  padding: 12px 14px 14px;
+  gap: 14px;
+}
+
+/* Calm Welcome Card & Context Pills */
+.ai-sidecar .ai-welcome-card {
+  background: var(--surface-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.ai-welcome-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  letter-spacing: -0.01em;
+}
+
+.ai-sidecar .ai-context-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-sidecar .ai-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .ai-context-pill:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.ai-sidecar .ai-context-pill.active {
+  background: var(--surface-active);
+  border-color: var(--accent);
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.ai-sidecar .ai-starter-btn {
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .ai-starter-btn:hover {
+  background: var(--surface-active);
+  border-color: var(--accent-ring);
+}
+
+/* Warp-Style Execution Plan Box (Zero Nested Card Border Stacking) */
+.ai-sidecar .plan-box {
+  background: var(--surface-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.ai-sidecar .plan-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  gap: 6px;
+}
+
+.ai-sidecar .plan-ttl-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-sidecar .plan-ast {
+  padding: 6px 10px;
+  background: var(--surface-elevated);
+  border-bottom: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.ai-sidecar .plan-ast-chip {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  border: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.ai-sidecar .plan-ast-chip.clickable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint),
+    box-shadow var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .plan-ast-chip.clickable:hover {
+  background: var(--surface-active);
+  color: var(--accent-text, var(--accent));
+  box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.ai-sidecar .plan-code-wrap {
+  position: relative;
+  background: var(--code-bg);
+  border-top: 1px solid var(--code-border);
+}
+
+.ai-sidecar .plan-code {
+  padding: 9px 36px 9px 10px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-x: auto;
+}
+
+.ai-sidecar .plan-copy-btn {
+  border: 1px solid var(--code-border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--code-muted);
+  opacity: 0.72;
+  transition:
+    opacity var(--dur-fast) var(--ease-out-quint),
+    background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .plan-code-wrap:hover .plan-copy-btn,
+.ai-sidecar .ai-md-code-wrap:hover .plan-copy-btn,
+.ai-sidecar .plan-logs-wrap:hover .plan-copy-btn,
+.ai-sidecar .plan-logs:hover .plan-copy-btn,
+.ai-sidecar .plan-logs:hover .plan-logs-copy-btn,
+.ai-sidecar .plan-copy-btn:hover,
+.ai-sidecar .plan-copy-btn:focus-visible {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--code-ink);
+}
+
+.ai-sidecar .plan-logs-wrap {
+  position: relative;
+  background: var(--code-bg);
+  border-top: 1px solid var(--code-border);
+}
+
+.ai-sidecar .plan-logs {
+  position: relative;
+  padding: 10px 36px 10px 10px;
+  background: var(--code-bg);
+  border-top: 1px solid var(--code-border);
+  color: var(--code-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+}
+
+.ai-sidecar .plan-logs-wrap .plan-logs {
+  border-top: none;
+}
+
+.ai-sidecar .plan-foot {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-bg);
+  gap: 6px;
+}
+
+/* Error Card & Markdown Code Blocks */
+.ai-sidecar .ai-error-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(220, 38, 38, 0.24);
+  background: var(--err-soft);
+}
+
+[data-theme="dark"] .ai-sidecar .ai-error-card {
+  border-color: rgba(248, 113, 113, 0.25);
+}
+
+.ai-sidecar .ai-md-code-wrap {
+  border: 1px solid var(--code-border);
+  background: var(--code-bg);
+  border-radius: 7px;
+}
+
+.ai-sidecar .ai-md-code-lang {
+  border-bottom: 1px solid var(--code-border);
+  color: var(--code-muted);
+}
+
+/* Attached Context Preview & Composer */
+.ai-ctx-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-ctx-clear-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-text, var(--accent));
+  transition: background-color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-ctx-clear-btn:hover {
+  background: var(--accent-soft);
+}
+
+.ai-sidecar .prompt-chip {
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    border-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .composer-box {
+  transition:
+    border-color var(--dur-fast) var(--ease-out-quint),
+    box-shadow var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.ai-sidecar .radix-select-trigger.model-trigger {
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .send-btn {
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    transform var(--dur-fast) var(--ease-out-quint);
+}
+
+.ai-sidecar .send-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* ==========================================================================
+   2. Radix Dialog, Command Palette & Modals (Emil Kowalski Motion)
+   ========================================================================== */
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.radix-dialog-overlay {
+  animation: overlay-in var(--dur-fast) var(--ease-out-quint);
+}
+
+[data-theme="dark"] .radix-dialog-overlay {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.radix-dialog-content {
+  border-radius: 12px;
+  overscroll-behavior: contain;
+  box-shadow: var(--shadow-elevated);
+  transform-origin: center center;
+  animation: dialog-in var(--dur-base) var(--ease-out-quint);
+}
+
+.radix-select-content {
+  overscroll-behavior: contain;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.modal-body {
+  overscroll-behavior: contain;
+  max-height: min(72vh, 520px);
+  overflow-y: auto;
+}
+
+.modal-grid-row-alias {
+  display: grid;
+  grid-template-columns: 1.3fr 0.7fr;
+  gap: 10px;
+}
+
+.modal-grid-row-endpoint {
+  display: grid;
+  grid-template-columns: 1.5fr 0.5fr;
+  gap: 10px;
+}
+
+.modal-grid-row-auth {
+  display: grid;
+  grid-template-columns: 0.8fr 1.2fr;
+  gap: 10px;
+}
+
+.field-textarea {
+  height: auto;
+  min-height: 88px;
+  line-height: 1.45;
+  resize: vertical;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.field-textarea.compact {
+  min-height: 68px;
+}
+
+.tofu-warn-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.tofu-verify-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.tofu-verify-icon {
+  color: var(--ok);
+  flex-shrink: 0;
+}
+
+.tofu-target-meta {
+  font-size: 12px;
+  color: var(--ink-primary);
+}
+
+/* Command Palette */
+.cmd-list,
+[cmdk-list] {
+  overscroll-behavior: contain;
+  max-height: min(60vh, 340px);
+  overflow-y: auto;
+}
+
+.cmd-item,
+[cmdk-item] {
+  transition:
+    background-color var(--dur-fast) var(--ease-out-quint),
+    color var(--dur-fast) var(--ease-out-quint);
+}
+
+.cmd-item-sub {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radix-dialog-overlay,
+  .radix-dialog-content {
+    animation-duration: 0.01ms !important;
+  }
+
+  .ai-sidecar *,
+  .radix-dialog-content * {
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import '@/styles/ai-modals.css';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import { useAppStore } from '@/store/useAppStore';
@@ -48,13 +49,15 @@ export const CommandPalette: React.FC = () => {
           className="radix-dialog-content cmd-dialog"
           aria-describedby={undefined}
         >
-          <Dialog.Title className="sr-only" style={{ display: 'none' }}>
+          <Dialog.Title className="sr-only">
             快捷命令面板
           </Dialog.Title>
           <Command label="快捷命令面板" loop>
             <Command.Input
               className="cmd-palette-input"
-              placeholder="输入命令、切换线路或跳转主机终端..."
+              placeholder="输入命令、切换线路或跳转主机终端…"
+              spellCheck={false}
+              autoComplete="off"
               value={search}
               onValueChange={setSearch}
               autoFocus

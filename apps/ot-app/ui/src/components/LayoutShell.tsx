@@ -145,7 +145,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
           subtitle: '实时连接监控、策略覆写与分流规则',
           btnLabel:
             diagState === 'running'
-              ? '体检中...'
+              ? '体检中…'
               : diagOpen
                 ? '收起体检'
                 : '网络体检',
@@ -165,7 +165,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         return {
           title: '同步与设置',
           subtitle: '多端云同步、订阅源与 AI 运维权限',
-          btnLabel: syncing ? '同步中...' : '立即同步',
+          btnLabel: syncing ? '同步中…' : '立即同步',
           btnIcon: RefreshCw,
           spin: syncing,
           disabled: syncing,
@@ -213,7 +213,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             aria-label="搜索命令或节点"
             onClick={() => setCommandPaletteOpen(true)}
           >
-            <Search size={13} />
+            <Search size={13} aria-hidden="true" />
             <span>搜索命令</span>
             <span className="kbd-hint">{shortcutLabel('K', os)}</span>
           </button>
@@ -224,7 +224,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             onClick={headerMeta.onAction}
           >
             <span className={headerMeta.spin ? 'spin' : ''}>
-              <PrimaryIcon size={13} />
+              <PrimaryIcon size={13} aria-hidden="true" />
             </span>
             <span>{headerMeta.btnLabel}</span>
           </button>
@@ -235,7 +235,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 className={`btn btn-ghost${aiOpen ? ' active' : ''}`}
                 onClick={toggleAiOpen}
               >
-                <PanelRight size={14} />
+                <PanelRight size={14} aria-hidden="true" />
                 <span>AI 助手</span>
               </button>
             </Tooltip.Trigger>
@@ -319,10 +319,25 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         {/* Pane 1: Left Navigation Rail */}
         <aside className="nav-rail">
           <div className="rail-brand" data-tauri-drag-region>
-            <div className="traffic-lights" aria-label="窗口控制">
-              <span className="tl-dot tl-close" onClick={() => void handleCloseWindow()} />
-              <span className="tl-dot tl-min" onClick={() => void handleMinimize()} />
-              <span className="tl-dot tl-max" onClick={() => void handleMaximizeOrExpand()} />
+            <div className="traffic-lights" role="group" aria-label="窗口控制">
+              <button
+                type="button"
+                className="tl-dot tl-close"
+                aria-label="关闭窗口"
+                onClick={() => void handleCloseWindow()}
+              />
+              <button
+                type="button"
+                className="tl-dot tl-min"
+                aria-label="最小化窗口"
+                onClick={() => void handleMinimize()}
+              />
+              <button
+                type="button"
+                className="tl-dot tl-max"
+                aria-label="最大化或切换窗口尺寸"
+                onClick={() => void handleMaximizeOrExpand()}
+              />
             </div>
             <div className="rail-wordmark">
               <BrandMark size={16} />
@@ -344,7 +359,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                   >
                     <span className="nav-item-left">
                       <span className="nav-icon">
-                        <Icon size={15} />
+                        <Icon size={15} aria-hidden="true" />
                       </span>
                       <span>{item.label}</span>
                     </span>
@@ -368,7 +383,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     aria-label="接入云端主机"
                     onClick={() => openModal('addServer')}
                   >
-                    <Plus size={13} />
+                    <Plus size={13} aria-hidden="true" />
                   </button>
                 </Tooltip.Trigger>
                 <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>

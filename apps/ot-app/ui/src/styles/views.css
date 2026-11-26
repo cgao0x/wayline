@@ -1,0 +1,770 @@
+/* ==========================================================================
+   OpenTruth Client — Core Views Stylesheet
+   Scope: ServersView, RoutesView, TrafficView, SettingsView
+   Tokens: Consumes src/styles/tokens.css exclusively (zero hardcoded hex)
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Shared Compact Buttons & Responsive Telemetry Grid (4 cols down to 760px)
+   -------------------------------------------------------------------------- */
+
+.btn-compact {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  gap: 5px;
+}
+
+.btn-icon-compact {
+  height: 24px;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  gap: 4px;
+}
+
+.workspace-body .btn-ghost.active,
+.workspace-body .route-sort-btn.active {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.workspace-body .route-sort-btn.active .sort-icon {
+  color: var(--accent-text, var(--accent));
+}
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  .workspace-body .telemetry-grid {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr) minmax(0, 0.95fr) minmax(0, 1.15fr);
+  }
+
+  .workspace-body .telemetry-grid .metric-cell {
+    border-bottom: none;
+    border-right: 1px solid var(--border);
+  }
+
+  .workspace-body .telemetry-grid .metric-cell:last-child {
+    border-right: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .workspace-body .telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workspace-body .telemetry-grid .metric-cell {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .workspace-body .telemetry-grid .metric-cell:nth-child(2n) {
+    border-right: none;
+  }
+
+  .workspace-body .telemetry-grid .metric-cell:nth-last-child(-n + 2) {
+    border-bottom: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   1. ServersView — Scalable Vertical Host List & 960x640 First-Fold Terminal
+   -------------------------------------------------------------------------- */
+
+.server-list-panel {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.server-list-head {
+  height: 34px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.server-list-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.server-list-heading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.server-list-summary {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: var(--radius-ctrl, 6px);
+  background: var(--surface-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.server-list-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.server-list-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 196px;
+  height: 24px;
+  border-radius: var(--radius-ctrl, 6px);
+  border: 1px solid var(--border);
+  background: var(--surface-bg);
+  padding: 0 22px 0 24px;
+  transition: border-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.server-list-search:focus-within {
+  border-color: var(--accent);
+}
+
+.server-list-search-icon {
+  position: absolute;
+  left: 7px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.server-list-search-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  line-height: 1;
+  outline: none;
+}
+
+.server-list-search-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.server-list-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+.server-list-search-clear:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.server-list-scroll {
+  max-height: 136px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+  background: var(--surface-bg);
+  padding: 4px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.server-list-panel.compact .server-list-scroll {
+  max-height: 100px;
+}
+
+@media (max-height: 700px) {
+  .server-list-scroll {
+    max-height: 100px;
+  }
+}
+
+.server-list-row {
+  position: relative;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-ctrl, 6px);
+  display: grid;
+  grid-template-columns: minmax(175px, 1.5fr) minmax(130px, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  transition:
+    background-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1)),
+    color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.server-list-row:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.server-list-row.active {
+  background: var(--surface-active);
+  border-color: var(--accent-ring);
+  color: var(--ink-primary);
+}
+
+.server-list-row.active::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.server-list-cell-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.server-list-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.server-list-spec {
+  font-size: 11px;
+  color: var(--ink-muted);
+  background: var(--surface-hover);
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 110px;
+}
+
+.server-list-endpoint {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server-list-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.server-list-metric-badge {
+  min-width: 48px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.server-list-metric-badge.warn {
+  color: var(--warn-text, var(--warn));
+  font-weight: 600;
+}
+
+.server-list-row-ssh {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-bg);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.server-list-row-ssh:hover {
+  border-color: var(--accent);
+  color: var(--accent-text, var(--accent));
+}
+
+.server-list-empty {
+  padding: 12px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.servers-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 16px 12px;
+  gap: 8px;
+}
+
+.servers-workspace.is-shell {
+  overflow: hidden;
+}
+
+.servers-workspace.is-services {
+  overflow-y: auto;
+}
+
+.inspector-head-compact {
+  min-height: 40px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.inspector-head-left {
+  min-width: 0;
+  flex: 1;
+}
+
+.inspector-head-compact .inspector-title {
+  font-size: 14.5px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.inspector-head-compact .inspector-meta {
+  margin-top: 2px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.inspector-meta-os {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-meta-load {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.inspector-head-compact .ssh-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  padding: 1px 6px;
+  font-size: 11px;
+  transition:
+    border-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1)),
+    color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.inspector-head-compact .ssh-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1320px) {
+  .inspector-action-label {
+    display: none;
+  }
+
+  .inspector-actions .btn-icon-compact {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1180px) {
+  .inspector-meta-os {
+    max-width: 110px;
+  }
+
+  .inspector-head-compact .ssh-chip {
+    max-width: 195px;
+  }
+
+  .server-list-metrics {
+    gap: 6px;
+  }
+
+  .server-list-spec {
+    display: none;
+  }
+}
+
+@media (max-width: 1079px) {
+  .server-list-search {
+    width: 156px;
+  }
+}
+
+@media (max-width: 999px) {
+  .inspector-meta-os {
+    max-width: 92px;
+  }
+
+  .inspector-head-compact .ssh-chip {
+    max-width: 168px;
+  }
+
+  .server-list-summary {
+    display: none;
+  }
+}
+
+.meter-strip {
+  min-height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+}
+
+.meter-strip-cell {
+  min-width: 0;
+}
+
+.meter-strip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.meter-strip .meter-track {
+  height: 3px;
+  margin-top: 4px;
+}
+
+.server-subtabs {
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.server-subtabs .tab-strip {
+  height: 100%;
+  min-height: 0;
+}
+
+.server-subtabs-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 1024px) {
+  .server-subtabs-hint {
+    display: none;
+  }
+}
+
+.server-terminal-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.server-terminal-slot {
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.server-terminal-stage .term-panel {
+  flex: 1;
+  min-height: 200px;
+  height: 100%;
+}
+
+.server-terminal-stage .term-quickbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  height: 32px;
+  padding: 0 10px;
+}
+
+.server-terminal-stage .term-quickbar::-webkit-scrollbar {
+  display: none;
+}
+
+.server-terminal-stage .xterm-shell-body {
+  flex: 1;
+  height: auto;
+  min-height: 150px;
+}
+
+.server-services-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+/* --------------------------------------------------------------------------
+   2. RoutesView — Breathing Room, Soft Pills & Calm Connected Status
+   -------------------------------------------------------------------------- */
+
+.workspace-body .virtual-table-scroll {
+  overscroll-behavior: contain;
+}
+
+.workspace-body .virtual-route-row {
+  transition: background-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.workspace-body .virtual-route-row > div {
+  padding: 11px 8px;
+}
+
+.workspace-body .virtual-route-row > div:first-child {
+  padding-left: 20px;
+}
+
+.workspace-body .virtual-route-row > div:last-child {
+  padding-right: 18px;
+}
+
+@media (max-width: 960px) {
+  .workspace-body .virtual-route-row > div:first-child {
+    padding-left: 12px;
+  }
+
+  .workspace-body .virtual-route-row > div:last-child {
+    padding-right: 12px;
+  }
+}
+
+.workspace-body .source-pill {
+  border: none;
+  background: var(--surface-hover);
+  color: var(--ink-muted);
+}
+
+.workspace-body .source-pill.dual {
+  border: none;
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent));
+}
+
+.workspace-body .connected-label {
+  color: var(--ok-text, var(--ok));
+  font-weight: 500;
+}
+
+/* --------------------------------------------------------------------------
+   3. TrafficView — Sparkline Calm, Pattern Chip & Hover Precision
+   -------------------------------------------------------------------------- */
+
+.workspace-body .sparkline-card {
+  padding: 10px 16px;
+  gap: 6px;
+}
+
+.sparkline-gridline {
+  stroke: var(--border);
+  stroke-opacity: 0.5;
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+
+.workspace-body .rule-row {
+  padding: 12px 20px;
+  transition: background-color var(--dur-fast, 120ms) var(--ease-out-quint, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.workspace-body .rule-row:hover {
+  background: var(--surface-hover);
+}
+
+.workspace-body .rule-desc {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rule-desc-text {
+  color: var(--ink-muted);
+}
+
+.rule-pattern-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-hover);
+  color: var(--ink-secondary);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* --------------------------------------------------------------------------
+   4. SettingsView — Apple Sequoia / Linear Grouped Cards & Wide URL Inputs
+   -------------------------------------------------------------------------- */
+
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.settings-section-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.settings-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 10px);
+  overflow: hidden;
+  box-shadow: var(--shadow-card, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+
+.settings-card .setting-row {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-card .setting-row:last-child {
+  border-bottom: none;
+}
+
+.settings-card .conn-probe-banner {
+  margin: 12px 16px 0;
+}
+
+.settings-card .secret-input-row {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.settings-card .secret-input {
+  width: clamp(240px, 32vw, 340px);
+  height: 28px;
+}
+
+.settings-card .audit-table-wrap {
+  margin-top: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+}
+
+.settings-card .audit-table th {
+  background: var(--surface-hover);
+}
+
+.settings-card .shortcut-grid {
+  padding: 12px 16px;
+}
+
+.settings-card .shortcut-item {
+  background: var(--surface-bg);
+}
+
+@media (max-width: 720px) {
+  .settings-card .setting-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .settings-card .secret-input-row {
+    width: 100%;
+  }
+
+  .settings-card .secret-input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .server-list-row,
+  .server-list-search,
+  .inspector-head-compact .ssh-chip,
+  .workspace-body .virtual-route-row,
+  .workspace-body .rule-row {
+    transition-duration: 0.01ms !important;
+  }
+}

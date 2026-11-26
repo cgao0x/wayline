@@ -1,7 +1,7 @@
 export function BrandMark({ size = 16 }: { size?: number }) {
   return (
     <svg
-      className="svg-icon"
+      className="svg-icon brand-mark"
       width={size}
       height={size}
       viewBox="0 0 24 24"
@@ -9,20 +9,31 @@ export function BrandMark({ size = 16 }: { size?: number }) {
       aria-hidden="true"
     >
       <rect
-        x="2.5"
-        y="2.5"
-        width="19"
-        height="19"
-        rx="5.5"
-        fill="var(--accent)"
+        x="2.25"
+        y="2.25"
+        width="19.5"
+        height="19.5"
+        rx="5.75"
+        fill="var(--surface-elevated)"
+        stroke="var(--border-strong)"
+        strokeWidth="1.5"
       />
-      <path
-        d="M7.5 12.2L10.6 15.3L16.8 8.8"
-        stroke="#FFFFFF"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+      <circle
+        cx="10.2"
+        cy="12"
+        r="4.3"
+        stroke="var(--ink-primary)"
+        strokeWidth="1.65"
+        strokeOpacity="0.88"
       />
+      <circle
+        cx="13.8"
+        cy="12"
+        r="4.3"
+        stroke="var(--accent)"
+        strokeWidth="1.65"
+      />
+      <circle cx="12" cy="12" r="1.55" fill="var(--accent)" />
     </svg>
   );
 }

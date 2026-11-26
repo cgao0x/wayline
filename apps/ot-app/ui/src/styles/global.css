@@ -28,6 +28,12 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
 ::selection {
   background: var(--accent-soft);
   color: var(--ink-primary);
@@ -47,6 +53,12 @@ button {
   background: none;
   padding: 0;
   cursor: pointer;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
 }
 
 button:focus-visible,
@@ -99,6 +111,9 @@ textarea:focus-visible {
 }
 
 .spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   animation: spin 0.75s linear infinite;
 }
 
@@ -158,6 +173,22 @@ textarea:focus-visible {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .status-dot.pulse::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 /* Custom Styled <select> Controls */
 .host-select,
 .model-select,
@@ -165,10 +196,20 @@ textarea:focus-visible {
 select.field-input {
   appearance: none;
   -webkit-appearance: none;
+  background-color: var(--surface-bg);
+  color: var(--ink-primary);
   background-image: var(--select-chevron);
   background-repeat: no-repeat;
   background-position: right 7px center;
   background-size: 12px 12px;
+}
+
+.host-select option,
+.model-select option,
+.inline-select option,
+select.field-input option {
+  background-color: var(--surface-bg);
+  color: var(--ink-primary);
 }
 
 /* Stage Top Control Bar */
@@ -218,7 +259,7 @@ select.field-input {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -232,29 +273,31 @@ select.field-input {
 .runtime-pill.tauri {
   border-color: rgba(21, 128, 61, 0.35);
   background: var(--ok-soft);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 
 .os-switch {
   display: inline-flex;
   align-items: center;
+  height: 28px;
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 2px;
+  padding: 1px;
   gap: 2px;
   flex-shrink: 0;
 }
 
 .os-btn {
-  height: 26px;
-  padding: 0 12px;
+  height: 24px;
+  padding: 0 10px;
   border-radius: 5px;
   font-size: 12px;
+  line-height: 1;
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), box-shadow var(--dur-fast) var(--ease-out-quint);
 }
 
 .os-btn:hover {
@@ -294,7 +337,7 @@ select.field-input {
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .theme-btn:hover {
@@ -306,7 +349,7 @@ select.field-input {
 .theme-btn.active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 /* Canvas viewport area */
@@ -331,7 +374,7 @@ select.field-input {
   flex-direction: column;
   overflow: hidden;
   position: relative;
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), height 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width var(--dur-slow) var(--ease-out-quint), height var(--dur-slow) var(--ease-out-quint);
 }
 
 .stage-shell.expanded .stage-canvas {
@@ -423,7 +466,7 @@ select.field-input {
   align-items: center;
   justify-content: center;
   color: var(--ink-secondary);
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .win-ctrl svg {
@@ -461,7 +504,7 @@ select.field-input {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .linux-ctrl svg {
@@ -503,7 +546,7 @@ select.field-input {
   border-left: 1px solid var(--border);
   cursor: col-resize;
   position: relative;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .resize-handle-v::after {
@@ -562,19 +605,21 @@ select.field-input {
   justify-content: center;
   position: relative;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18);
+  transition: opacity var(--dur-fast) var(--ease-out-quint), transform var(--dur-fast) var(--ease-out-quint);
 }
 
 .tl-dot::after {
   opacity: 0;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
   color: rgba(0, 0, 0, 0.65);
-  transition: opacity 0.12s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quint);
   pointer-events: none;
 }
 
-.traffic-lights:hover .tl-dot::after {
+.traffic-lights:hover .tl-dot::after,
+.tl-dot:focus-visible::after {
   opacity: 1;
 }
 
@@ -633,7 +678,7 @@ select.field-input {
   color: var(--ink-secondary);
   font-size: 13px;
   font-weight: 500;
-  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), box-shadow var(--dur-fast) var(--ease-out-quint);
 }
 
 .nav-item:hover {
@@ -660,7 +705,7 @@ select.field-input {
 }
 
 .nav-item.active .nav-icon {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .nav-count {
@@ -687,14 +732,14 @@ select.field-input {
 }
 
 .rail-mini-btn {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--ink-muted);
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .rail-mini-btn:hover {
@@ -704,7 +749,7 @@ select.field-input {
 
 .pinned-server {
   width: 100%;
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
   border-radius: 6px;
   display: flex;
@@ -712,7 +757,7 @@ select.field-input {
   justify-content: space-between;
   color: var(--ink-secondary);
   font-size: 12.5px;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .pinned-server:hover {
@@ -813,19 +858,19 @@ select.field-input {
 .dock-latency {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--ok-soft);
-  color: var(--ok);
+  color: var(--ok-text, #166534);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .dock-latency.warn {
   background: var(--warn-soft);
-  color: var(--warn);
+  color: var(--warn-text, var(--warn));
 }
 
 .dock-latency.muted {
@@ -838,8 +883,9 @@ select.field-input {
   font-size: 11px;
   line-height: 1.35;
   color: var(--ink-muted);
-  white-space: normal;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Native & Radix Switch */
@@ -851,7 +897,7 @@ select.field-input {
   border-radius: 999px;
   background: var(--border-strong);
   flex-shrink: 0;
-  transition: background 0.16s ease;
+  transition: background-color var(--dur-base) var(--ease-out-quint);
   display: inline-flex;
   align-items: center;
   padding: 0;
@@ -887,20 +933,22 @@ select.field-input {
 
 /* Radix Select */
 .radix-select-trigger {
-  height: 25px;
+  height: 24px;
+  min-height: 24px;
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--surface-bg);
   color: var(--ink-primary);
   font-size: 12px;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
-  transition: border-color 0.12s ease, background 0.12s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .radix-select-trigger:hover {
@@ -910,13 +958,14 @@ select.field-input {
 
 .radix-select-trigger.host-trigger {
   height: 24px;
+  min-height: 24px;
   min-width: 0;
   flex: 0 1 auto;
   max-width: 170px;
   overflow: hidden;
-  font-size: 11.5px;
+  font-size: 12px;
   font-family: var(--mono);
-  padding: 0 6px 0 7px;
+  padding: 0 8px;
 }
 
 .radix-select-trigger.host-trigger > span:first-child {
@@ -933,11 +982,12 @@ select.field-input {
 
 .radix-select-trigger.model-trigger {
   height: 24px;
+  min-height: 24px;
   border-color: transparent;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 11.5px;
-  padding: 0 6px;
+  font-size: 12px;
+  padding: 0 8px;
 }
 
 .radix-select-trigger.model-trigger:hover {
@@ -947,7 +997,7 @@ select.field-input {
 
 .radix-select-trigger.field-trigger {
   width: 100%;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   border-radius: 6px;
   border-color: var(--border-strong);
@@ -1000,7 +1050,7 @@ select.field-input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 /* Radix Tooltip */
@@ -1011,15 +1061,16 @@ select.field-input {
   font-size: 11.5px;
   font-weight: 500;
   line-height: 1.35;
-  color: var(--surface-bg);
-  background: var(--ink-primary);
-  box-shadow: 0 6px 18px rgba(15, 20, 30, 0.24);
+  color: var(--tooltip-ink);
+  background: var(--tooltip-bg);
+  border: 1px solid var(--tooltip-border);
+  box-shadow: var(--shadow-elevated);
   user-select: none;
-  animation: diag-enter 0.12s ease;
+  animation: diag-enter var(--dur-fast) var(--ease-out-quint);
 }
 
 .radix-tooltip-arrow {
-  fill: var(--ink-primary);
+  fill: var(--tooltip-bg);
 }
 
 /* Pane 2: Center Workspace */
@@ -1053,9 +1104,10 @@ select.field-input {
 
 .ws-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
   color: var(--ink-primary);
   white-space: nowrap;
   flex-shrink: 0;
@@ -1078,17 +1130,19 @@ select.field-input {
 
 .cmd-trigger {
   height: 28px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--sidebar-bg);
   color: var(--ink-muted);
   font-size: 12px;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .cmd-trigger:hover {
@@ -1099,7 +1153,7 @@ select.field-input {
 
 .kbd-hint {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--surface-bg);
@@ -1110,15 +1164,26 @@ select.field-input {
 
 .btn {
   height: 28px;
-  padding: 0 11px;
+  min-height: 28px;
+  padding: 0 10px;
   border-radius: 6px;
   font-size: 12px;
+  line-height: 1;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), box-shadow var(--dur-fast) var(--ease-out-quint);
+}
+
+.btn-compact {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  gap: 5px;
 }
 
 .btn-ghost {
@@ -1134,9 +1199,13 @@ select.field-input {
 }
 
 .btn-ghost.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.btn-ghost.active svg {
+  color: var(--accent-text, var(--accent));
 }
 
 .btn-primary {
@@ -1278,23 +1347,25 @@ select.field-input {
 .seg-control {
   display: inline-flex;
   align-items: center;
+  height: 28px;
   background: var(--surface-hover);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 2px;
+  padding: 1px;
   gap: 2px;
   flex-shrink: 0;
 }
 
 .seg-btn {
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 4px;
   font-size: 12px;
+  line-height: 1;
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;
-  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), box-shadow var(--dur-fast) var(--ease-out-quint);
 }
 
 .seg-btn:hover {
@@ -1313,7 +1384,7 @@ select.field-input {
 }
 
 .filter-bar {
-  padding: 4px 20px;
+  padding: 6px 20px;
   min-height: 40px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
@@ -1327,11 +1398,10 @@ select.field-input {
 .tab-strip {
   display: flex;
   align-items: center;
-  gap: 18px;
-  min-height: 32px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-height: 28px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .tab-strip::-webkit-scrollbar {
@@ -1339,7 +1409,8 @@ select.field-input {
 }
 
 .tab-link {
-  height: 100%;
+  height: 28px;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1348,7 +1419,7 @@ select.field-input {
   color: var(--ink-muted);
   border-bottom: 2px solid transparent;
   white-space: nowrap;
-  transition: color 0.12s ease, border-color 0.12s ease;
+  transition: color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .tab-link:hover {
@@ -1410,7 +1481,7 @@ select.field-input {
 }
 
 .data-row {
-  transition: background 0.1s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint);
   position: relative;
 }
 
@@ -1461,7 +1532,7 @@ select.field-input {
 
 .virtual-route-row {
   border-bottom: 1px solid var(--border);
-  transition: background 0.1s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .virtual-route-row:hover {
@@ -1535,7 +1606,7 @@ select.field-input {
   align-items: center;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   background: var(--surface-hover);
   border: 1px solid var(--border);
@@ -1546,7 +1617,7 @@ select.field-input {
 .source-pill.dual {
   border-color: rgba(37, 99, 235, 0.25);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .latency-cell {
@@ -1562,9 +1633,11 @@ select.field-input {
 
 .table-action-btn {
   height: 24px;
-  padding: 0 9px;
+  min-height: 24px;
+  padding: 0 8px;
   border-radius: 5px;
   font-size: 12px;
+  line-height: 1;
   font-weight: 500;
   color: var(--ink-secondary);
   border: 1px solid var(--border);
@@ -1574,7 +1647,7 @@ select.field-input {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .table-action-btn:hover {
@@ -1589,7 +1662,7 @@ select.field-input {
   gap: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   white-space: nowrap;
 }
 
@@ -1639,13 +1712,13 @@ select.field-input {
   font-size: 11.5px;
   color: var(--ink-secondary);
   cursor: pointer;
-  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .ssh-chip:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .meter-grid {
@@ -1687,7 +1760,7 @@ select.field-input {
   height: 100%;
   background: var(--accent);
   border-radius: 2px;
-  transition: width 0.25s ease;
+  transition: width var(--dur-slow) var(--ease-out-quint);
 }
 
 .meter-fill.warn {
@@ -1777,8 +1850,9 @@ select.field-input {
   font-size: 12px;
 }
 
-.traffic-search-input:focus {
+.traffic-search-input:focus-visible {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
   outline: none;
 }
 
@@ -1801,17 +1875,17 @@ select.field-input {
 
 .pol-proxy {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .pol-direct {
   background: var(--ok-soft);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 
 .pol-block {
   background: var(--err-soft);
-  color: var(--err);
+  color: var(--err-text, var(--err));
 }
 
 /* Inline Network Diagnostic Strip */
@@ -1843,7 +1917,7 @@ select.field-input {
 
 /* Native Select inside tables / headers */
 .inline-select {
-  height: 25px;
+  height: 24px;
   padding: 0 24px 0 8px;
   border-radius: 5px;
   border: 1px solid var(--border);
@@ -1851,7 +1925,7 @@ select.field-input {
   color: var(--ink-primary);
   font-size: 12px;
   cursor: pointer;
-  transition: border-color 0.12s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .inline-select:hover {
@@ -1925,7 +1999,8 @@ select.field-input {
   margin-top: 2px;
   font-size: 12px;
   color: var(--ink-muted);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .secret-input-row {
@@ -1937,13 +2012,13 @@ select.field-input {
 .secret-input {
   width: 210px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
   background: var(--surface-bg);
   color: var(--ink-primary);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .audit-table-wrap {
@@ -1996,29 +2071,29 @@ select.field-input {
   align-items: center;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
 }
 
 .audit-badge.ok {
   background: var(--ok-soft);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
 }
 
 .audit-badge.warn {
   background: var(--warn-soft);
-  color: var(--warn);
+  color: var(--warn-text, var(--warn));
 }
 
 .audit-badge.err {
   background: var(--err-soft);
-  color: var(--err);
+  color: var(--err-text, #B91C1C);
 }
 
 .audit-badge.info {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .shortcut-grid {
@@ -2091,12 +2166,12 @@ select.field-input {
 .host-select {
   height: 24px;
   max-width: 146px;
-  padding: 0 22px 0 7px;
+  padding: 0 22px 0 8px;
   border-radius: 5px;
   border: 1px solid var(--border);
   background-color: var(--surface-bg);
   color: var(--ink-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-family: var(--mono);
   cursor: pointer;
 }
@@ -2124,13 +2199,13 @@ select.field-input {
 
 .approval-tag.clickable {
   cursor: pointer;
-  height: 23px;
-  padding: 0 7px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--surface-bg);
   color: var(--ink-secondary);
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .approval-tag.clickable:hover {
@@ -2157,7 +2232,7 @@ select.field-input {
   align-items: center;
   justify-content: center;
   color: var(--ink-muted);
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .icon-close-btn:hover {
@@ -2224,7 +2299,7 @@ select.field-input {
   align-items: flex-start;
   gap: 8px;
   text-align: left;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .ai-starter-btn:hover {
@@ -2233,7 +2308,7 @@ select.field-input {
 }
 
 .ai-starter-icon {
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   margin-top: 1px;
   flex-shrink: 0;
 }
@@ -2315,32 +2390,36 @@ select.field-input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   font-size: 12px;
 }
 
 .plan-head-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 180px;
 }
 
 .plan-title {
   font-weight: 600;
   color: var(--ink-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  line-height: 1.35;
+  min-width: 0;
+  flex: 1;
 }
 
 .plan-risk-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -2348,24 +2427,24 @@ select.field-input {
 
 .risk-readonly {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .risk-change {
   background: var(--warn-soft);
-  color: var(--warn);
+  color: var(--warn-text, var(--warn));
 }
 
 .risk-forbidden {
   background: var(--err-soft);
-  color: var(--err);
+  color: var(--err-text, var(--err));
 }
 
 .plan-state {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 4px;
+  font-size: 11px;
   color: var(--ink-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -2378,7 +2457,7 @@ select.field-input {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--ink-muted);
 }
 
@@ -2388,6 +2467,7 @@ select.field-input {
   background: var(--surface-bg);
   border: 1px solid var(--border);
   font-family: var(--mono);
+  font-size: 11px;
   color: var(--ink-secondary);
 }
 
@@ -2405,7 +2485,8 @@ select.field-input {
   line-height: 1.5;
   overflow-x: auto;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .plan-copy-btn {
@@ -2422,10 +2503,13 @@ select.field-input {
   align-items: center;
   justify-content: center;
   opacity: 0.78;
-  transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .plan-code-wrap:hover .plan-copy-btn,
+.plan-logs-wrap:hover .plan-copy-btn,
+.plan-logs:hover .plan-copy-btn,
+.plan-logs:hover .plan-logs-copy-btn,
 .plan-copy-btn:hover,
 .plan-copy-btn:focus-visible {
   opacity: 1;
@@ -2433,19 +2517,43 @@ select.field-input {
   color: #FFFFFF;
 }
 
-.plan-logs {
-  padding: 8px 10px;
+.plan-logs-wrap {
+  position: relative;
   background: var(--code-bg);
-  border-top: 1px solid #1E2534;
+  border-top: 1px solid var(--code-border);
+}
+
+.plan-logs {
+  position: relative;
+  padding: 10px 36px 10px 10px;
+  background: var(--code-bg);
+  border-top: 1px solid var(--code-border);
   color: var(--code-muted);
   font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.55;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  max-height: 180px;
+  gap: 6px;
+  max-height: 260px;
   overflow-y: auto;
+}
+
+.plan-logs-wrap .plan-logs {
+  border-top: none;
+}
+
+.plan-logs > div {
+  padding: 1px 0;
+}
+
+.plan-logs .plan-copy-btn,
+.plan-logs-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 
 .log-ok {
@@ -2495,18 +2603,18 @@ select.field-input {
   border: 1px solid var(--border);
   background: var(--surface-bg);
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .prompt-chip:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   background: var(--accent-soft);
 }
 
@@ -2518,7 +2626,7 @@ select.field-input {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quint), box-shadow var(--dur-fast) var(--ease-out-quint);
 }
 
 [data-theme="dark"] .composer-box {
@@ -2556,14 +2664,14 @@ select.field-input {
 
 .model-select {
   height: 24px;
-  padding: 0 20px 0 6px;
+  padding: 0 20px 0 8px;
   border: 1px solid transparent;
   border-radius: 5px;
   background-color: transparent;
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .model-select:hover {
@@ -2580,7 +2688,7 @@ select.field-input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.12s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .send-btn:hover {
@@ -2594,7 +2702,9 @@ select.field-input {
 
 /* Interactive SSH Shell Terminal (@xterm/xterm) */
 .term-panel {
-  border: 1px solid var(--border-strong);
+  flex: 1;
+  min-height: 210px;
+  border: 1px solid var(--term-border);
   border-radius: 8px;
   overflow: hidden;
   background: var(--xterm-bg);
@@ -2607,8 +2717,8 @@ select.field-input {
   height: 34px;
   flex-shrink: 0;
   padding: 0 10px 0 12px;
-  background: #171C26;
-  border-bottom: 1px solid #252D3D;
+  background: var(--term-bar-bg);
+  border-bottom: 1px solid var(--term-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2621,13 +2731,20 @@ select.field-input {
   gap: 8px;
   min-width: 0;
   font-size: 12px;
-  color: #E5E9F0;
+  color: var(--term-ink);
 }
 
 .term-bar-host {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.term-bar-algo {
+  color: var(--term-ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .term-bar-actions {
@@ -2638,68 +2755,81 @@ select.field-input {
 }
 
 .term-btn {
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 4px;
-  border: 1px solid #30394D;
-  background: #1F2634;
-  color: #CBD5E1;
-  font-size: 11.5px;
+  border: 1px solid var(--term-border);
+  background: var(--term-surface);
+  color: var(--term-ink);
+  font-size: 12px;
+  line-height: 1;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .term-btn:hover {
-  background: #2A3447;
-  color: #FFFFFF;
+  background: var(--term-surface-hover);
+  color: var(--term-ink);
 }
 
 .term-btn-ai {
-  border-color: #2563EB;
-  background: rgba(37, 99, 235, 0.22);
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: #93C5FD;
 }
 
 .term-btn-ai:hover {
-  background: #2563EB;
+  background: var(--accent);
   color: #FFFFFF;
 }
 
 .term-quickbar {
   flex-shrink: 0;
-  padding: 6px 10px;
-  background: #131822;
-  border-bottom: 1px solid #222938;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--term-quickbar-bg);
+  border-bottom: 1px solid var(--term-border);
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 5px;
+}
+
+.term-quickbar::-webkit-scrollbar {
+  display: none;
 }
 
 .term-chip {
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 4px;
-  border: 1px solid #2B3447;
-  background: #1B212E;
-  color: #CBD5E1;
+  border: 1px solid var(--term-border);
+  background: var(--term-surface);
+  color: var(--term-ink-muted);
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: background-color var(--dur-fast) var(--ease-out-quint), border-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
 }
 
 .term-chip:hover {
-  border-color: #4F83FF;
-  color: #FFFFFF;
+  border-color: var(--accent);
+  background: var(--term-surface-hover);
+  color: var(--term-ink);
 }
 
 .xterm-shell-body {
-  height: clamp(190px, 34vh, 256px);
-  min-height: 184px;
+  flex: 1;
+  min-height: 150px;
+  height: auto;
   width: 100%;
   padding: 8px 10px;
   background: var(--xterm-bg);
@@ -2784,7 +2914,7 @@ select.field-input {
 
 .field-input {
   width: 100%;
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
@@ -2825,7 +2955,7 @@ select.field-input {
   border-radius: 7px;
   background: var(--err-soft);
   border: 1px solid rgba(220, 38, 38, 0.32);
-  color: var(--err);
+  color: var(--err-text, var(--err));
   font-size: 12px;
   line-height: 1.45;
 }
@@ -2881,7 +3011,7 @@ select.field-input {
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.1s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .cmd-item:hover,
@@ -2922,12 +3052,12 @@ select.field-input {
   color: var(--ink-muted);
 }
 
-/* Toast Notifications (Workspace Top-Right) */
+/* Toast Notifications (Sonner-style Bottom-Right Frosted Pill) */
 .toast-host {
   position: absolute;
-  top: 56px;
+  top: auto;
+  bottom: 14px;
   right: 16px;
-  bottom: auto;
   left: auto;
   transform: none;
   z-index: 60;
@@ -2938,43 +3068,86 @@ select.field-input {
   pointer-events: none;
 }
 
-.toast-msg {
-  min-height: 30px;
-  max-width: min(360px, calc(100vw - 48px));
-  padding: 5px 11px;
-  border-radius: 6px;
-  background: var(--ink-primary);
-  color: var(--surface-bg);
+.toast-msg,
+.toast-item {
+  pointer-events: auto;
+  min-height: 34px;
+  max-width: min(340px, calc(100vw - 48px));
+  padding: 7px 10px 7px 11px;
+  border-radius: 8px;
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  border: 1px solid var(--toast-border);
+  box-shadow: var(--toast-shadow);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   font-size: 12px;
   font-weight: 500;
-  box-shadow: 0 6px 18px rgba(15, 20, 30, 0.22);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   white-space: normal;
   word-break: break-word;
-  border-left: 3px solid var(--accent);
-  animation: toast-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: toast-in var(--dur-base) var(--ease-out-quint);
 }
 
-.toast-msg.toast-ok {
-  border-left-color: var(--ok);
+.toast-icon-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent));
 }
 
-.toast-msg.toast-warn {
-  border-left-color: var(--warn);
+.toast-msg.toast-ok .toast-icon-badge {
+  background: var(--ok-soft);
+  color: var(--ok-text, var(--ok));
 }
 
-.toast-msg.toast-err {
-  border-left-color: var(--err);
+.toast-msg.toast-warn .toast-icon-badge {
+  background: var(--warn-soft);
+  color: var(--warn-text, var(--warn));
 }
 
-.toast-msg.toast-info {
-  border-left-color: var(--accent);
+.toast-msg.toast-err .toast-icon-badge {
+  background: var(--err-soft);
+  color: var(--err-text, var(--err));
+}
+
+.toast-msg.toast-info .toast-icon-badge {
+  background: var(--accent-soft);
+  color: var(--accent-text, var(--accent));
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.toast-dismiss {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--toast-muted);
+  transition: background-color var(--dur-fast) var(--ease-out-quint), color var(--dur-fast) var(--ease-out-quint);
+}
+
+.toast-dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--toast-ink);
 }
 
 .toast-msg.toast-exit {
-  animation: toast-out 0.16s ease forwards;
+  animation: toast-out 100ms var(--ease-out-quint) forwards;
 }
 
 /* Responsive Breakpoints */
@@ -3080,8 +3253,9 @@ select.field-input {
   }
 
   .tab-strip {
-    height: 28px;
-    gap: 12px;
+    min-height: 28px;
+    height: auto;
+    gap: 4px 12px;
   }
 
   .virtual-route-header,
@@ -3105,7 +3279,8 @@ select.field-input {
   }
 
   .toast-host {
-    top: 52px;
+    top: auto;
+    bottom: 12px;
     right: 12px;
   }
 }
@@ -3139,11 +3314,6 @@ select.field-input {
     margin-bottom: 10px;
     gap: 12px;
   }
-
-  .xterm-shell-body {
-    height: clamp(168px, 30vh, 220px);
-    min-height: 164px;
-  }
 }
 
 /* ==========================================================================
@@ -3154,7 +3324,22 @@ select.field-input {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.route-tools-right .traffic-search-wrap {
+  min-width: 120px !important;
+  width: 156px;
+  flex: 1 1 130px;
+  max-width: 210px !important;
+}
+
+.route-tools-right .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .empty-state-card {
@@ -3204,8 +3389,8 @@ select.field-input {
 .radix-select-trigger.session-trigger {
   flex: 1;
   min-width: 0;
-  height: 23px;
-  font-size: 11.5px;
+  height: 24px;
+  font-size: 12px;
   padding: 0 8px;
   background: var(--surface-bg);
 }
@@ -3271,7 +3456,7 @@ select.field-input {
 .ai-md-code-lang {
   padding: 3px 10px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--code-muted);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   text-transform: uppercase;
@@ -3286,7 +3471,8 @@ select.field-input {
   line-height: 1.5;
   color: var(--code-ink);
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .ai-md-pre code {
@@ -3295,6 +3481,8 @@ select.field-input {
   border: none;
   color: inherit;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .ai-error-card {
@@ -3313,7 +3501,7 @@ select.field-input {
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--err);
+  color: var(--err-text, var(--err));
 }
 
 .ai-error-reason {
@@ -3337,8 +3525,8 @@ select.field-input {
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 10.5px;
+  color: var(--warn-text, var(--warn));
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -3351,7 +3539,7 @@ select.field-input {
 
 .plan-ast-chip.clickable:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
 }
 
 .ai-ctx-preview-box {
@@ -3369,14 +3557,14 @@ select.field-input {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   font-size: 11px;
   font-weight: 500;
 }
 
 .ai-ctx-toggle-btn {
   font-size: 11px;
-  color: var(--accent);
+  color: var(--accent-text, var(--accent));
   text-decoration: underline;
   cursor: pointer;
 }
@@ -3426,19 +3614,19 @@ select.field-input {
 
 .conn-probe-banner.ok {
   background: var(--ok-soft);
-  color: var(--ok);
+  color: var(--ok-text, var(--ok));
   border: 1px solid rgba(21, 128, 61, 0.25);
 }
 
 .conn-probe-banner.warn {
   background: var(--warn-soft);
-  color: var(--warn);
+  color: var(--warn-text, var(--warn));
   border: 1px solid rgba(180, 83, 9, 0.28);
 }
 
 .audit-row-clickable {
   cursor: pointer;
-  transition: background 0.1s ease;
+  transition: background-color var(--dur-fast) var(--ease-out-quint);
 }
 
 .audit-row-clickable:hover {
@@ -3486,7 +3674,8 @@ select.field-input {
   font-size: 11px;
   line-height: 1.45;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 /* TOFU Mismatch Risk Confirmation */

@@ -1,72 +1,168 @@
 /* ==========================================================================
-   OpenTruth Client — Design Tokens (Linear / Vercel / Raycast Aesthetic)
+   OpenTruth Client — Design Tokens (Vercel Geist × Linear Light & Obsidian Dark)
    ========================================================================== */
 
 :root {
-  --stage-bg: #EAEDF2;
-  --sidebar-bg: #F6F7FA;
+  color-scheme: light;
+
+  /* Layered Paper Surface Ladder */
+  --stage-bg: #F3F4F6;
+  --sidebar-bg: #FAFAFA;
   --surface-bg: #FFFFFF;
-  --surface-elevated: #FAFBFD;
-  --surface-hover: #F1F4F9;
-  --surface-active: #EDF3FF;
-  --border: #E4E7EE;
-  --border-strong: #CFD6E3;
-  --ink-primary: #0F141E;
-  --ink-secondary: #475164;
-  --ink-muted: #687385;
+  --surface-elevated: #F8F9FA;
+  --surface-hover: #F1F3F5;
+  --surface-active: rgba(37, 99, 235, 0.08);
+
+  /* Translucent Hairline Borders */
+  --border: rgba(15, 23, 42, 0.075);
+  --border-strong: rgba(15, 23, 42, 0.14);
+
+  /* Ink Contrast Hierarchy (>= 4.5:1) */
+  --ink-primary: #111318;
+  --ink-secondary: #4B5563;
+  --ink-muted: #525B69;
+
+  /* Restrained Cobalt Accent */
   --accent: #2563EB;
   --accent-hover: #1D4ED8;
+  --accent-text: #2563EB;
   --accent-soft: rgba(37, 99, 235, 0.09);
+  --accent-ring: rgba(37, 99, 235, 0.24);
+
+  /* Semantic Status */
   --ok: #15803D;
+  --ok-text: #166534;
   --ok-soft: rgba(21, 128, 61, 0.10);
   --warn: #B45309;
+  --warn-text: #92400E;
   --warn-soft: rgba(180, 83, 9, 0.10);
   --err: #DC2626;
+  --err-text: #B91C1C;
   --err-soft: rgba(220, 38, 38, 0.10);
-  --code-bg: #10141D;
-  --code-ink: #E5E9F0;
-  --code-muted: #8B95A7;
-  --shadow-win: 0 22px 54px -16px rgba(15, 20, 30, 0.16), 0 0 0 1px var(--border-strong);
-  --shadow-elevated: 0 10px 28px -8px rgba(15, 20, 30, 0.12), 0 0 0 1px var(--border);
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23687385' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
+  /* Code & Terminal Surfaces */
+  --code-bg: #111318;
+  --code-ink: #E5E7EB;
+  --code-muted: #9CA3AF;
+  --code-border: rgba(255, 255, 255, 0.08);
+
+  --xterm-bg: #0D0F13;
+  --xterm-fg: #E5E7EB;
+  --xterm-cursor: #3B82F6;
+  --term-bar-bg: #14171D;
+  --term-quickbar-bg: #101318;
+  --term-border: rgba(255, 255, 255, 0.09);
+  --term-surface: rgba(255, 255, 255, 0.06);
+  --term-surface-hover: rgba(255, 255, 255, 0.12);
+  --term-ink: #E5E7EB;
+  --term-ink-muted: #9CA3AF;
+
+  /* Sonner Frosted Toast & Tooltip Tokens */
+  --toast-bg: rgba(255, 255, 255, 0.92);
+  --toast-ink: #111318;
+  --toast-muted: #525B69;
+  --toast-border: rgba(15, 23, 42, 0.10);
+  --toast-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+
+  --tooltip-bg: #18181B;
+  --tooltip-ink: #F4F4F5;
+  --tooltip-border: rgba(255, 255, 255, 0.10);
+
+  /* Shadows */
+  --shadow-win: 0 22px 54px -16px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--border-strong);
+  --shadow-elevated: 0 12px 32px -8px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--border-strong);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+  /* Select Chevron (Light) */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23525B69' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
+  /* Typography & Radii */
   --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --radius-win: 12px;
-  --xterm-bg: #0D1117;
-  --xterm-fg: #E5E9F0;
-  --xterm-cursor: #5286FF;
+  --radius-card: 10px;
+  --radius-ctrl: 6px;
+
+  /* Motion (Emil Kowalski Anti-ease-in) */
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 120ms;
+  --dur-base: 160ms;
+  --dur-slow: 220ms;
 }
 
 [data-theme="dark"] {
-  --stage-bg: #0B0D11;
-  --sidebar-bg: #11141B;
-  --surface-bg: #151922;
-  --surface-elevated: #1A1F2A;
-  --surface-hover: #1D2330;
-  --surface-active: #1A2640;
-  --border: #232936;
-  --border-strong: #323A4A;
-  --ink-primary: #F2F4F8;
-  --ink-secondary: #A3ACBC;
-  --ink-muted: #7C8699;
-  --accent: #5286FF;
-  --accent-hover: #3B71F5;
-  --accent-soft: rgba(82, 134, 255, 0.14);
+  color-scheme: dark;
+
+  /* True Obsidian Luminance Ladder */
+  --stage-bg: #09090B;
+  --sidebar-bg: #0F0F12;
+  --surface-bg: #111114;
+  --surface-elevated: #18181B;
+  --surface-hover: #1E1E24;
+  --surface-active: rgba(59, 130, 246, 0.14);
+
+  /* Moonlight Hairline Borders */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  /* Obsidian Ink Hierarchy */
+  --ink-primary: #F4F4F5;
+  --ink-secondary: #C4C4CC;
+  --ink-muted: #9CA3AF;
+
+  /* Crisp Cobalt Accent */
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-text: #60A5FA;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-ring: rgba(59, 130, 246, 0.30);
+
+  /* Desaturated Dark Status Tones */
   --ok: #22C55E;
+  --ok-text: #22C55E;
   --ok-soft: rgba(34, 197, 94, 0.14);
   --warn: #F59E0B;
+  --warn-text: #F59E0B;
   --warn-soft: rgba(245, 158, 11, 0.14);
   --err: #F87171;
+  --err-text: #F87171;
   --err-soft: rgba(248, 113, 113, 0.14);
-  --code-bg: #0A0D13;
-  --code-ink: #E5E9F0;
-  --code-muted: #7C8699;
-  --shadow-win: 0 26px 70px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --shadow-elevated: 0 16px 36px -10px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238B95A7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  --xterm-bg: #090C12;
-  --xterm-fg: #E5E9F0;
-  --xterm-cursor: #5286FF;
+
+  /* Code & Terminal (True Obsidian) */
+  --code-bg: #09090B;
+  --code-ink: #E4E4E7;
+  --code-muted: #9CA3AF;
+  --code-border: rgba(255, 255, 255, 0.08);
+
+  --xterm-bg: #09090B;
+  --xterm-fg: #E4E4E7;
+  --xterm-cursor: #3B82F6;
+  --term-bar-bg: #111114;
+  --term-quickbar-bg: #0D0D10;
+  --term-border: rgba(255, 255, 255, 0.08);
+  --term-surface: rgba(255, 255, 255, 0.05);
+  --term-surface-hover: rgba(255, 255, 255, 0.11);
+  --term-ink: #E4E4E7;
+  --term-ink-muted: #9CA3AF;
+
+  /* Sonner Obsidian Frosted Toast & Tooltip (NEVER White!) */
+  --toast-bg: rgba(24, 24, 27, 0.90);
+  --toast-ink: #F4F4F5;
+  --toast-muted: #A1A1AA;
+  --toast-border: rgba(255, 255, 255, 0.12);
+  --toast-shadow: 0 18px 42px -10px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  --tooltip-bg: #27272A;
+  --tooltip-ink: #F4F4F5;
+  --tooltip-border: rgba(255, 255, 255, 0.12);
+
+  /* Luminance-driven Elevation */
+  --shadow-win: 0 28px 72px -16px rgba(0, 0, 0, 0.80), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-elevated: 0 18px 44px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
 
 [data-os="windows"] {
