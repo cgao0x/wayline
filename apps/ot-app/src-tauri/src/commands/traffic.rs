@@ -194,19 +194,49 @@ pub async fn traffic_override_policy(
     };
     state.db.upsert_rule(&rule)?;
 
-    if let Some(cid) = conn_id {
-        if let Some(client) = state.mihomo.read().await.as_ref() {
-            let _ = client.close_connection(&cid).await;
+    state.reload_active_mihomo_config().await?;
+
+    if let Some(client) = state.mihomo.read().await.as_ref() {
+        let mut closed_ids: HashSet<String> = HashSet::new();
+        if let Ok(snap) = client.get_connections().await {
+            for conn in snap.connections {
+                let conn_host = if !conn.metadata.host.is_empty() {
+                    conn.metadata.host.as_str()
+                } else {
+                    conn.metadata.destination_ip.as_str()
+                };
+                if host_matches_override(conn_host, &clean_host) && closed_ids.insert(conn.id.clone())
+                {
+                    let _ = client.close_connection(&conn.id).await;
+                }
+            }
+        }
+        if let Some(cid) = conn_id {
+            if closed_ids.insert(cid.clone()) {
+                let _ = client.close_connection(&cid).await;
+            }
         }
     }
-
-    state.reload_active_mihomo_config().await?;
 
     state.event_bus.publish(BusEvent::TrafficPolicyChanged {
         target_host: clean_host,
         policy,
     });
     Ok(())
+}
+
+fn host_matches_override(conn_host: &str, target_host: &str) -> bool {
+    let ch = conn_host.trim().trim_end_matches('.');
+    let th = target_host.trim().trim_end_matches('.');
+    if ch.is_empty() || th.is_empty() {
+        return false;
+    }
+    if ch.eq_ignore_ascii_case(th) {
+        return true;
+    }
+    let ch_lower = ch.to_ascii_lowercase();
+    let th_lower = th.to_ascii_lowercase();
+    ch_lower.ends_with(&format!(".{th_lower}"))
 }
 
 #[tauri::command]
@@ -223,6 +253,17 @@ pub async fn traffic_toggle_rule(
     enabled: bool,
 ) -> AppResult<()> {
     state.db.toggle_rule(&rule_id, enabled)?;
+    state.reload_active_mihomo_config().await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn traffic_delete_rule(
+    state: State<'_, AppState>,
+    rule_id: String,
+) -> AppResult<()> {
+    state.db.delete_rule(&rule_id)?;
     state.reload_active_mihomo_config().await?;
     Ok(())
 }
@@ -277,7 +318,7 @@ pub async fn traffic_add_rule(
         kind,
         name: clean_name,
         description: if clean_desc.is_empty() {
-            format!("自定义分流规则: {normalized_expr}")
+            String::new()
         } else {
             clean_desc.to_string()
         },

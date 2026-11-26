@@ -34,10 +34,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::traffic::traffic_list_rules,
         commands::traffic::traffic_toggle_rule,
         commands::traffic::traffic_add_rule,
+        commands::traffic::traffic_delete_rule,
         commands::traffic::traffic_run_diagnostics,
         commands::ssh::ssh_list_servers,
         commands::ssh::ssh_verify_host_key,
-        commands::ssh::ssh_add_server,
         commands::ssh::ssh_update_server,
         commands::ssh::ssh_remove_server,
         commands::ssh::ssh_refresh_telemetry,
@@ -54,6 +54,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::ai::ai_cancel_plan,
         commands::ai::ai_abort_running_plan,
         commands::ai::ai_deploy_dual_path_node,
+        commands::ai::ai_test_provider,
         commands::sys::sys_get_settings,
         commands::sys::sys_list_configured_secrets,
         commands::sys::sys_update_settings,
@@ -84,12 +85,26 @@ pub fn run() {
     }
 
     let quit_requested = Arc::new(AtomicBool::new(false));
+    let cleanup_done = Arc::new(AtomicBool::new(false));
     let quit_setup = quit_requested.clone();
     let quit_window = quit_requested.clone();
     let quit_exit = quit_requested;
+    let cleanup_setup = cleanup_done.clone();
+    let cleanup_window = cleanup_done.clone();
+    let cleanup_exit = cleanup_done;
+
+    let specta_invoke = builder.invoke_handler();
+    let ssh_add_invoke: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
+        tauri::generate_handler![commands::ssh::ssh_add_server];
 
     tauri::Builder::default()
-        .invoke_handler(builder.invoke_handler())
+        .invoke_handler(move |invoke| {
+            if invoke.message.command() == "ssh_add_server" {
+                ssh_add_invoke(invoke)
+            } else {
+                specta_invoke(invoke)
+            }
+        })
         .setup(move |app| {
             let data_dir = app
                 .path()
@@ -167,7 +182,7 @@ pub fn run() {
                 }
             });
 
-            setup_system_tray(app, quit_setup)?;
+            setup_system_tray(app, quit_setup, cleanup_setup)?;
             let auto_connect = settings.auto_launch
                 && !app_state
                     .db
@@ -214,12 +229,7 @@ pub fn run() {
                     let is_quitting = quit_window.load(Ordering::SeqCst);
                     let keepalive = state.heartbeat_ctrl.keepalive_on_exit();
                     if is_quitting || !keepalive {
-                        state.heartbeat_ctrl.stop();
-                        let st = state.inner().clone();
-                        tauri::async_runtime::block_on(async move {
-                            st.stop_local_mihomo().await;
-                            let _ = st.daemon.core_stop(true).await;
-                        });
+                        run_exit_cleanup(win.app_handle(), &cleanup_window);
                     }
                 }
             }
@@ -233,19 +243,32 @@ pub fn run() {
                     let is_quitting = quit_exit.load(Ordering::SeqCst);
                     let keepalive = state.heartbeat_ctrl.keepalive_on_exit();
                     if is_quitting || !keepalive {
-                        state.heartbeat_ctrl.stop();
-                        let st = state.inner().clone();
-                        tauri::async_runtime::block_on(async move {
-                            st.stop_local_mihomo().await;
-                            let _ = st.daemon.core_stop(true).await;
-                        });
+                        run_exit_cleanup(app, &cleanup_exit);
                     }
                 }
             }
         });
 }
 
-fn setup_system_tray(app: &tauri::App, quit_requested: Arc<AtomicBool>) -> tauri::Result<()> {
+fn run_exit_cleanup(app: &tauri::AppHandle, cleanup_done: &AtomicBool) {
+    if cleanup_done.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        state.heartbeat_ctrl.stop();
+        let st = state.inner().clone();
+        tauri::async_runtime::block_on(async move {
+            st.stop_local_mihomo().await;
+            let _ = st.daemon.core_stop(true).await;
+        });
+    }
+}
+
+fn setup_system_tray(
+    app: &tauri::App,
+    quit_requested: Arc<AtomicBool>,
+    cleanup_done: Arc<AtomicBool>,
+) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "tray_show", "打开 OpenTruth 主窗口", true, None::<&str>)?;
     let toggle_item = MenuItem::with_id(app, "tray_toggle_tun", "切换保护连接", true, None::<&str>)?;
     let restore_item = MenuItem::with_id(app, "tray_restore_net", "应急恢复系统网络", true, None::<&str>)?;
@@ -287,8 +310,9 @@ fn setup_system_tray(app: &tauri::App, quit_requested: Arc<AtomicBool>) -> tauri
                 if let Some(state) = app.try_state::<AppState>() {
                     let st = state.inner().clone();
                     tauri::async_runtime::spawn(async move {
+                        let owned_port = st.current_or_last_mixed_port();
                         st.stop_local_mihomo().await;
-                        crate::state::force_disable_system_proxy();
+                        crate::state::force_disable_system_proxy(owned_port);
                         let _ = st.daemon.system_restore_network().await;
                         if let Ok(snap) = st.build_network_snapshot() {
                             st.event_bus
@@ -299,14 +323,7 @@ fn setup_system_tray(app: &tauri::App, quit_requested: Arc<AtomicBool>) -> tauri
             }
             "tray_quit" => {
                 quit_requested.store(true, Ordering::SeqCst);
-                if let Some(state) = app.try_state::<AppState>() {
-                    state.heartbeat_ctrl.stop();
-                    let st = state.inner().clone();
-                    tauri::async_runtime::block_on(async move {
-                        st.stop_local_mihomo().await;
-                        let _ = st.daemon.core_stop(true).await;
-                    });
-                }
+                run_exit_cleanup(app, &cleanup_done);
                 app.exit(0);
             }
             _ => {}

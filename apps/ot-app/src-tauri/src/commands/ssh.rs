@@ -26,7 +26,8 @@ pub async fn ssh_verify_host_key(
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command(rename_all = "snake_case")]
-#[specta::specta]
+// Note: specta 2.0.0-rc.22 only implements SpectaFn up to 10 parameters (including State),
+// so ssh_add_server (11 args with passphrase) is dispatched via tauri::generate_handler!.
 pub async fn ssh_add_server(
     state: State<'_, AppState>,
     name: String,
@@ -38,6 +39,7 @@ pub async fn ssh_add_server(
     auth: SshAuthMethod,
     trusted_fp: String,
     secret_material: Option<String>,
+    passphrase: Option<String>,
 ) -> AppResult<ServerOverview> {
     if name.trim().is_empty() || host.trim().is_empty() || trusted_fp.trim().is_empty() {
         return Err(AppError::ValidationError {
@@ -88,6 +90,16 @@ pub async fn ssh_add_server(
                 &ref_id,
                 &resolved_pem,
             )?;
+            let pp_key = format!("{ref_id}:passphrase");
+            if let Some(pp) = passphrase.as_deref().filter(|s| !s.is_empty()) {
+                state
+                    .secrets
+                    .set_secret(ot_core::models::SecretKind::SshKey, &pp_key, pp)?;
+            } else {
+                let _ = state
+                    .secrets
+                    .delete_secret(ot_core::models::SecretKind::SshKey, &pp_key);
+            }
             SshAuthMethod::ManagedEd25519 { key_ref_id: ref_id }
         }
         SshAuthMethod::Password { key_ref_id } => {
@@ -169,6 +181,10 @@ pub async fn ssh_add_server(
                 let _ = state
                     .secrets
                     .delete_secret(ot_core::models::SecretKind::SshKey, key_ref);
+                let _ = state.secrets.delete_secret(
+                    ot_core::models::SecretKind::SshKey,
+                    &format!("{key_ref}:passphrase"),
+                );
             }
             if !has_exact_prior {
                 let _ = state.db.delete_known_host(clean_host, port, algo);
@@ -231,7 +247,7 @@ pub async fn ssh_update_server(
         match refresh_server_telemetry(&state.ssh_pool, &state.db, &state.secrets, &server_id).await
         {
             Ok(refreshed) => refreshed,
-            Err(err @ AppError::SshHostKeyMismatch { .. }) => {
+            Err(err) => {
                 let _ = state.db.update_server_info(
                     &server_id,
                     &prev.name,
@@ -243,7 +259,6 @@ pub async fn ssh_update_server(
                 );
                 return Err(err);
             }
-            Err(_) => updated,
         }
     } else {
         updated
@@ -268,6 +283,10 @@ pub async fn ssh_remove_server(
         let _ = state
             .secrets
             .delete_secret(ot_core::models::SecretKind::SshKey, key_ref);
+        let _ = state.secrets.delete_secret(
+            ot_core::models::SecretKind::SshKey,
+            &format!("{key_ref}:passphrase"),
+        );
     }
     Ok(())
 }

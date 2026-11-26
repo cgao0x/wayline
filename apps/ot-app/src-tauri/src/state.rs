@@ -90,6 +90,7 @@ pub struct AppState {
     pub connected: Arc<AtomicBool>,
     pub daemon_managed: Arc<AtomicBool>,
     pub active_mixed_port: Arc<AtomicU16>,
+    pub last_mixed_port: Arc<AtomicU16>,
     pub active_dns_port: Arc<AtomicU16>,
     pub traffic_visible: Arc<AtomicBool>,
     pub traffic_paused: Arc<AtomicBool>,
@@ -130,6 +131,7 @@ impl AppState {
             connected: Arc::new(AtomicBool::new(false)),
             daemon_managed: Arc::new(AtomicBool::new(false)),
             active_mixed_port: Arc::new(AtomicU16::new(0)),
+            last_mixed_port: Arc::new(AtomicU16::new(0)),
             active_dns_port: Arc::new(AtomicU16::new(0)),
             traffic_visible: Arc::new(AtomicBool::new(true)),
             traffic_paused: Arc::new(AtomicBool::new(false)),
@@ -271,9 +273,24 @@ impl AppState {
         *self.prev_traffic_sample.lock().await = None;
         self.daemon_managed.store(false, Ordering::SeqCst);
         self.active_mixed_port.store(proxy_port, Ordering::SeqCst);
+        self.last_mixed_port.store(proxy_port, Ordering::SeqCst);
         self.active_dns_port.store(dns_port, Ordering::SeqCst);
         self.connected.store(true, Ordering::SeqCst);
         Ok(client)
+    }
+
+    pub fn current_or_last_mixed_port(&self) -> Option<u16> {
+        let active = self.active_mixed_port.load(Ordering::SeqCst);
+        if active > 0 {
+            Some(active)
+        } else {
+            let last = self.last_mixed_port.load(Ordering::SeqCst);
+            if last > 0 {
+                Some(last)
+            } else {
+                None
+            }
+        }
     }
 
     pub async fn stop_local_mihomo(&self) {
@@ -511,56 +528,124 @@ impl AppState {
 }
 
 fn find_mihomo_binary() -> AppResult<PathBuf> {
-    let binary_name = if cfg!(windows) { "mihomo.exe" } else { "mihomo" };
+    if let Some(env_bin) = std::env::var_os("OPENTRUTH_MIHOMO_BIN") {
+        if !env_bin.is_empty() {
+            let p = PathBuf::from(&env_bin);
+            if p.is_file() {
+                return Ok(p);
+            }
+        }
+    }
+
+    let binary_names: &[&str] = if cfg!(windows) {
+        &["mihomo.exe"]
+    } else {
+        &["mihomo", "verge-mihomo"]
+    };
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join(binary_name);
-            if candidate.exists() {
-                return Ok(candidate);
+            for name in binary_names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
-            let resources_candidate = dir.join("resources").join(binary_name);
-            if resources_candidate.exists() {
-                return Ok(resources_candidate);
+            let resources_dir = dir.join("resources");
+            for name in binary_names {
+                let candidate = resources_dir.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
-        for candidate in [
-            cwd.join(binary_name),
-            cwd.join("target").join("release").join(binary_name),
-            cwd.join("binaries").join(binary_name),
+        for base in [
+            cwd.clone(),
+            cwd.join("target").join("release"),
+            cwd.join("binaries"),
         ] {
-            if candidate.exists() {
-                return Ok(candidate);
+            for name in binary_names {
+                let candidate = base.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
         }
     }
     #[cfg(unix)]
     {
-        for sys_path in [
-            "/usr/local/bin/mihomo",
-            "/usr/bin/mihomo",
-            "/opt/homebrew/bin/mihomo",
-        ] {
-            let p = Path::new(sys_path);
-            if p.exists() {
-                return Ok(p.to_path_buf());
+        for sys_dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
+            let base = Path::new(sys_dir);
+            for name in binary_names {
+                let candidate = base.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
         }
     }
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(binary_name);
-            if candidate.exists() {
-                return Ok(candidate);
+            for name in binary_names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
             }
         }
     }
     Err(AppError::KernelError {
-        message: format!(
-            "未找到 {binary_name}。请将其放在客户端同级目录或 PATH 中"
-        ),
+        message: "未找到 mihomo / verge-mihomo 内核。请安装 mihomo 或 verge-mihomo，将其放在客户端同级目录或 PATH 中，或设置环境变量 OPENTRUTH_MIHOMO_BIN 指定内核路径".to_string(),
     })
+}
+
+fn should_clear_proxy_endpoint(
+    host: Option<&str>,
+    port: Option<u16>,
+    owned_port: Option<u16>,
+) -> bool {
+    let clean_host = host.map(str::trim).unwrap_or("");
+    if clean_host.is_empty() {
+        return true;
+    }
+    if clean_host != "127.0.0.1" {
+        return false;
+    }
+    match port {
+        None | Some(0) => true,
+        Some(p) => owned_port == Some(p) || (owned_port.is_none() && (17897..=17920).contains(&p)),
+    }
+}
+
+fn parse_proxy_host_port(raw: &str) -> (Option<String>, Option<u16>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let after_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let authority = after_scheme.split('/').next().unwrap_or(after_scheme).trim();
+    if authority.is_empty() {
+        return (None, None);
+    }
+    if let Some((h, p)) = authority.rsplit_once(':') {
+        let host = h.trim();
+        let port = p.trim().parse::<u16>().ok();
+        (
+            if host.is_empty() {
+                None
+            } else {
+                Some(host.to_string())
+            },
+            port,
+        )
+    } else {
+        (Some(authority.to_string()), None)
+    }
 }
 
 fn read_log_tail(path: &Path) -> String {
@@ -696,9 +781,29 @@ mod win_proxy {
         }
     }
 
-    pub fn force_disable() {
-        let _ = reg_set_value("ProxyEnable", "REG_DWORD", "0");
-        notify_wininet_refresh();
+    pub fn force_disable(owned_port: Option<u16>) {
+        let enabled = reg_query_value("ProxyEnable")
+            .is_some_and(|v| v == "0x1" || v == "1");
+        if !enabled {
+            return;
+        }
+        let server = reg_query_value("ProxyServer").unwrap_or_default();
+        let segments_owned = if server.trim().is_empty() {
+            true
+        } else {
+            server.split(';').all(|seg| {
+                let entry = seg
+                    .split_once('=')
+                    .map(|(_, rhs)| rhs)
+                    .unwrap_or(seg);
+                let (h, p) = super::parse_proxy_host_port(entry);
+                super::should_clear_proxy_endpoint(h.as_deref(), p, owned_port)
+            })
+        };
+        if segments_owned {
+            let _ = reg_set_value("ProxyEnable", "REG_DWORD", "0");
+            notify_wininet_refresh();
+        }
     }
 }
 
@@ -757,10 +862,49 @@ mod macos_proxy {
         }
     }
 
-    pub fn force_disable() {
-        restore(&SystemProxyBackup::MacOs {
-            services: list_services(),
-        });
+    fn query_macos_proxy(subcmd: &str, svc: &str) -> (bool, Option<String>, Option<u16>) {
+        let Ok(out) = Command::new("networksetup")
+            .args([subcmd, svc])
+            .output()
+        else {
+            return (false, None, None);
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut enabled = false;
+        let mut server = None;
+        let mut port = None;
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim();
+                let val = v.trim();
+                match key {
+                    "Enabled" => enabled = val.eq_ignore_ascii_case("yes"),
+                    "Server" if !val.is_empty() => server = Some(val.to_string()),
+                    "Port" => port = val.parse::<u16>().ok(),
+                    _ => {}
+                }
+            }
+        }
+        (enabled, server, port)
+    }
+
+    pub fn force_disable(owned_port: Option<u16>) {
+        for svc in list_services() {
+            for (get_cmd, set_cmd) in [
+                ("-getwebproxy", "-setwebproxystate"),
+                ("-getsecurewebproxy", "-setsecurewebproxystate"),
+                ("-getsocksfirewallproxy", "-setsocksfirewallproxystate"),
+            ] {
+                let (enabled, server, port) = query_macos_proxy(get_cmd, &svc);
+                if enabled
+                    && super::should_clear_proxy_endpoint(server.as_deref(), port, owned_port)
+                {
+                    let _ = Command::new("networksetup")
+                        .args([set_cmd, &svc, "off"])
+                        .status();
+                }
+            }
+        }
     }
 }
 
@@ -1032,31 +1176,54 @@ mod linux_proxy {
                 notify_kde_proxy_reparse();
             }
         } else {
-            force_disable();
+            force_disable(None);
         }
     }
 
-    pub fn force_disable() {
-        let _ = Command::new("gsettings")
-            .args(["set", "org.gnome.system.proxy", "mode", "none"])
-            .status();
-        if let Some(kw) = kde_kwrite_bin() {
-            let _ = Command::new(kw)
-                .args([
-                    "--file",
-                    "kioslaverc",
-                    "--group",
-                    "Proxy Settings",
-                    "--key",
-                    "ProxyType",
-                    "0",
-                ])
-                .status();
-            restore_kde_key(kw, "httpProxy", None);
-            restore_kde_key(kw, "httpsProxy", None);
-            restore_kde_key(kw, "socksProxy", None);
-            restore_kde_key(kw, "NoProxyFor", None);
-            notify_kde_proxy_reparse();
+    pub fn force_disable(owned_port: Option<u16>) {
+        if query_gsettings("org.gnome.system.proxy", "mode").as_deref() == Some("manual") {
+            let gnome_owned = ["http", "https", "socks"].into_iter().all(|proto| {
+                let host = query_gsettings(&format!("org.gnome.system.proxy.{proto}"), "host");
+                let port = query_gsettings(&format!("org.gnome.system.proxy.{proto}"), "port")
+                    .and_then(|s| s.parse::<u16>().ok());
+                super::should_clear_proxy_endpoint(host.as_deref(), port, owned_port)
+            });
+            if gnome_owned {
+                let _ = Command::new("gsettings")
+                    .args(["set", "org.gnome.system.proxy", "mode", "none"])
+                    .status();
+            }
+        }
+        if let (Some(kr), Some(kw)) = (kde_kread_bin(), kde_kwrite_bin()) {
+            if query_kde_key(kr, "ProxyType").as_deref() == Some("1") {
+                let kde_owned = ["httpProxy", "httpsProxy", "socksProxy"]
+                    .into_iter()
+                    .all(|key| match query_kde_key(kr, key) {
+                        None => true,
+                        Some(uri) => {
+                            let (h, p) = super::parse_proxy_host_port(&uri);
+                            super::should_clear_proxy_endpoint(h.as_deref(), p, owned_port)
+                        }
+                    });
+                if kde_owned {
+                    let _ = Command::new(kw)
+                        .args([
+                            "--file",
+                            "kioslaverc",
+                            "--group",
+                            "Proxy Settings",
+                            "--key",
+                            "ProxyType",
+                            "0",
+                        ])
+                        .status();
+                    restore_kde_key(kw, "httpProxy", None);
+                    restore_kde_key(kw, "httpsProxy", None);
+                    restore_kde_key(kw, "socksProxy", None);
+                    restore_kde_key(kw, "NoProxyFor", None);
+                    notify_kde_proxy_reparse();
+                }
+            }
         }
     }
 }
@@ -1091,17 +1258,45 @@ fn restore_system_proxy(backup: &SystemProxyBackup) {
     }
 }
 
-pub fn force_disable_system_proxy() {
+pub fn force_disable_system_proxy(owned_port: Option<u16>) {
     #[cfg(windows)]
     {
-        win_proxy::force_disable();
+        win_proxy::force_disable(owned_port);
     }
     #[cfg(target_os = "macos")]
     {
-        macos_proxy::force_disable();
+        macos_proxy::force_disable(owned_port);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        linux_proxy::force_disable();
+        linux_proxy::force_disable(owned_port);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proxy_ownership_protects_clash_verge_and_external_proxies() {
+        // Clash Verge on 7897 must NOT be cleared when OpenTruth used 17897 or none.
+        assert!(!should_clear_proxy_endpoint(Some("127.0.0.1"), Some(7897), Some(17897)));
+        assert!(!should_clear_proxy_endpoint(Some("127.0.0.1"), Some(7897), None));
+        // Corporate/external host must NOT be cleared.
+        assert!(!should_clear_proxy_endpoint(Some("10.10.0.5"), Some(8080), Some(17897)));
+        // OpenTruth owned port or invalid/empty local port SHOULD be cleared.
+        assert!(should_clear_proxy_endpoint(Some("127.0.0.1"), Some(17897), Some(17897)));
+        assert!(should_clear_proxy_endpoint(Some("127.0.0.1"), Some(0), Some(17897)));
+        assert!(should_clear_proxy_endpoint(Some("127.0.0.1"), None, None));
+        assert!(should_clear_proxy_endpoint(None, None, None));
+
+        assert_eq!(
+            parse_proxy_host_port("http://127.0.0.1:7897"),
+            (Some("127.0.0.1".to_string()), Some(7897))
+        );
+        assert_eq!(
+            parse_proxy_host_port("127.0.0.1:17897"),
+            (Some("127.0.0.1".to_string()), Some(17897))
+        );
     }
 }

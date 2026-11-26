@@ -67,6 +67,29 @@ pub async fn sys_update_settings(
     patch: SettingsPatch,
 ) -> AppResult<AppSettingsDto> {
     let prev = state.db.get_settings()?;
+    if patch.tun_mode == Some(true) {
+        let daemon_probe = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            state.daemon.core_status(),
+        )
+        .await;
+        match daemon_probe {
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                return Err(AppError::KernelError {
+                    message: format!(
+                        "当前未启动 ot-daemon 特权守护进程，无法开启 TUN 虚拟网卡（现有代理与配置保持不变）：{err}"
+                    ),
+                });
+            }
+            Err(_) => {
+                return Err(AppError::KernelError {
+                    message: "探测 ot-daemon 特权守护进程超时，无法开启 TUN 虚拟网卡（现有代理与配置保持不变）".to_string(),
+                });
+            }
+        }
+    }
+
     let keepalive_patch = patch.keepalive_on_exit;
     let auto_launch_patch = patch.auto_launch;
     let need_mihomo_reload = (patch.tun_mode.is_some() && patch.tun_mode != Some(prev.tun_mode))
