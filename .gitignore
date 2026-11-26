@@ -1,7 +1,7 @@
 /target/
 **/target/
 **/node_modules/
-apps/ot-app/ui/dist/
+apps/wl-app/ui/dist/
 
 *.db
 *.db-wal
