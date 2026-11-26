@@ -154,6 +154,12 @@ pub struct AuditLogDto {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AuditExportResultDto {
+    pub path: String,
+    pub count: u32,
+}
+
 /// Input payload for append-only audit log insertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAuditLog {

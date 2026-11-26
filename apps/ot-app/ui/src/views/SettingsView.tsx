@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Download,
   KeyRound,
   Plus,
   RefreshCw,
@@ -251,6 +252,8 @@ export const SettingsView: React.FC = () => {
     text: string;
   } | null>(null);
   const [expandedAuditId, setExpandedAuditId] = useState<number | null>(null);
+  const [auditLimit, setAuditLimit] = useState<number>(10);
+  const [exportingLogs, setExportingLogs] = useState(false);
   const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -369,6 +372,29 @@ export const SettingsView: React.FC = () => {
   const telemetryAutoRefresh = settings?.telemetry_auto_refresh ?? false;
   const telemetryIntervalSec: TelemetryRefreshIntervalSec =
     settings?.telemetry_refresh_interval_secs ?? 60;
+  const visibleAuditLogs = auditLogs.slice(0, auditLimit);
+
+  const handleExportAuditLogs = async () => {
+    if (exportingLogs) return;
+    setExportingLogs(true);
+    try {
+      const res = await bridge.sys_export_audit_logs();
+      pushToast(
+        t('settings.exportLogsOk', { count: res.count, path: res.path }),
+        'ok'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof AppErrorException
+          ? formatAppError(err.appError)
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      pushToast(msg, 'err');
+    } finally {
+      setExportingLogs(false);
+    }
+  };
 
   return (
     <div className="settings-wrap">
@@ -990,17 +1016,69 @@ export const SettingsView: React.FC = () => {
       </section>
 
       {/* Security Audit Logs Table */}
-      <section className="settings-section">
+      <section className="settings-section" data-testid="audit-logs-section">
         <div className="settings-section-head">
           <span>{t('settings.secAudit')}</span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-compact"
-            onClick={() => void loadAuditLogs(50, 0)}
-          >
-            <RefreshCw size={12} aria-hidden="true" />
-            <span>{t('settings.refreshLogs')}</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Select.Root
+              value={String(auditLimit)}
+              onValueChange={(val) => {
+                const n = Number(val);
+                setAuditLimit(n);
+                void loadAuditLogs(Math.max(n, 50), 0);
+              }}
+            >
+              <Select.Trigger
+                className="radix-select-trigger"
+                aria-label="审计日志显示条数"
+                style={{ height: 24, minHeight: 24, padding: '0 8px', fontSize: 12 }}
+              >
+                <Select.Value />
+                <Select.Icon>
+                  <ChevronDown size={11} aria-hidden="true" />
+                </Select.Icon>
+              </Select.Trigger>
+              <Select.Portal>
+                <Select.Content
+                  className="radix-select-content"
+                  position="popper"
+                  sideOffset={4}
+                >
+                  <Select.Viewport className="radix-select-viewport">
+                    {[10, 20, 50].map((n) => (
+                      <Select.Item key={n} value={String(n)} className="radix-select-item">
+                        <Select.ItemText>
+                          {t('settings.auditLimitLabel', { count: n })}
+                        </Select.ItemText>
+                        <Select.ItemIndicator className="radix-select-item-indicator">
+                          <Check size={12} aria-hidden="true" />
+                        </Select.ItemIndicator>
+                      </Select.Item>
+                    ))}
+                  </Select.Viewport>
+                </Select.Content>
+              </Select.Portal>
+            </Select.Root>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-compact"
+              disabled={exportingLogs}
+              onClick={() => void handleExportAuditLogs()}
+            >
+              <Download size={12} aria-hidden="true" />
+              <span>{exportingLogs ? t('settings.exportingLogs') : t('settings.exportLogs')}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-compact"
+              onClick={() => void loadAuditLogs(Math.max(auditLimit, 50), 0)}
+            >
+              <RefreshCw size={12} aria-hidden="true" />
+              <span>{t('settings.refreshLogs')}</span>
+            </button>
+          </div>
         </div>
         <div className="settings-card">
           <div className="audit-table-wrap">
@@ -1017,8 +1095,8 @@ export const SettingsView: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {auditLogs.length > 0 ? (
-                  auditLogs.map((log) => {
+                {visibleAuditLogs.length > 0 ? (
+                  visibleAuditLogs.map((log) => {
                     const rMeta = riskBadgeMeta(log.risk_level);
                     const isExpanded = expandedAuditId === log.id;
                     return (

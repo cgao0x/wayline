@@ -504,6 +504,11 @@ export interface AuditLogDto {
   created_at: number;
 }
 
+export interface AuditExportResultDto {
+  path: string;
+  count: number;
+}
+
 // -----------------------------------------------------------------------------
 // Channel & UI Metadata Helpers
 // -----------------------------------------------------------------------------

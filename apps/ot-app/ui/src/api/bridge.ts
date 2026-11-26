@@ -16,6 +16,7 @@ import {
   AppErrorException,
   type ApprovalDecision,
   type AppSettingsDto,
+  type AuditExportResultDto,
   type AuditLogDto,
   type BenchProgressEvent,
   type DeployStepEvent,
@@ -3071,6 +3072,33 @@ export async function sys_get_audit_logs(
   return deepClone(sim.auditLogs.slice(safeOffset, safeOffset + safeLimit));
 }
 
+export async function sys_export_audit_logs(): Promise<AuditExportResultDto> {
+  if (isTauriRuntime()) {
+    return invokeTauri<AuditExportResultDto>('sys_export_audit_logs');
+  }
+  const logs = deepClone(sim.auditLogs.slice(0, 500));
+  const filename = `opentruth-audit-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  if (typeof document !== 'undefined') {
+    try {
+      const payload = JSON.stringify(
+        { exported_at: new Date().toISOString(), count: logs.length, logs },
+        null,
+        2
+      );
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      // ignore DOM download failures in headless simulation
+    }
+  }
+  return { path: filename, count: logs.length };
+}
+
 export async function sys_reset_demo(): Promise<void> {
   if (isTauriRuntime()) {
     return invokeTauri<void>('sys_reset_demo');
@@ -3121,5 +3149,6 @@ export const bridge = {
   sys_set_secret,
   sys_trigger_sync,
   sys_get_audit_logs,
+  sys_export_audit_logs,
   sys_reset_demo,
 };

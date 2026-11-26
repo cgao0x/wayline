@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use chrono::Utc;
-use tauri::State;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
-use ot_core::models::{AppSettingsDto, AuditLogDto, SecretKind, SettingsPatch, SyncStatusDto};
+use ot_core::models::{
+    AppSettingsDto, AuditExportResultDto, AuditLogDto, SecretKind, SettingsPatch, SyncStatusDto,
+};
 use ot_core::{AppError, AppResult, BusEvent};
 use ot_sync::crypto::{derive_key_argon2id, KEY_LEN, SALT_LEN};
 use ot_sync::{EncryptedEnvelope, SyncManager};
@@ -249,6 +251,49 @@ pub async fn sys_get_audit_logs(
     offset: u32,
 ) -> AppResult<Vec<AuditLogDto>> {
     state.db.list_audit_logs(limit.clamp(1, 500), offset)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sys_export_audit_logs(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<AuditExportResultDto> {
+    let logs = state.db.list_audit_logs(500, 0)?;
+    let count = u32::try_from(logs.len()).unwrap_or(u32::MAX);
+    let now = Utc::now();
+    let payload = serde_json::json!({
+        "exported_at": now.to_rfc3339(),
+        "count": count,
+        "logs": logs,
+    });
+    let serialized = serde_json::to_string_pretty(&payload)?;
+
+    let export_dir = app
+        .path()
+        .download_dir()
+        .ok()
+        .unwrap_or_else(|| {
+            state
+                .db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("exports")
+        });
+    std::fs::create_dir_all(&export_dir).map_err(|e| AppError::StorageError {
+        message: format!("无法创建审计日志导出目录 {}: {e}", export_dir.display()),
+    })?;
+
+    let filename = format!("opentruth-audit-logs-{}.json", now.format("%Y%m%d-%H%M%S"));
+    let target_path = export_dir.join(filename);
+    std::fs::write(&target_path, serialized).map_err(|e| AppError::StorageError {
+        message: format!("无法写入审计日志导出文件 {}: {e}", target_path.display()),
+    })?;
+
+    Ok(AuditExportResultDto {
+        path: target_path.to_string_lossy().into_owned(),
+        count,
+    })
 }
 
 #[tauri::command]
