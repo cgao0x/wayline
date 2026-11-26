@@ -85,6 +85,8 @@
   --shadow-win: 0 22px 54px -16px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--border-strong);
   --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--border-strong);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --win-frame-border: rgba(15, 20, 30, 0.22);
+  --win-frame-shadow: rgba(15, 20, 30, 0.08);
 
   /* Select Chevron (Light) */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
@@ -186,6 +188,8 @@
   --shadow-win: 0 28px 72px -16px rgba(0, 0, 0, 0.78), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --shadow-elevated: 0 18px 44px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px var(--border-strong), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --win-frame-border: rgba(255, 255, 255, 0.16);
+  --win-frame-shadow: rgba(0, 0, 0, 0.48);
 
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A1A1A6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }

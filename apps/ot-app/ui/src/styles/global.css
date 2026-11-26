@@ -412,6 +412,17 @@ select.field-input option {
   box-shadow: none;
 }
 
+.stage-shell.tauri-native .desktop-window::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  box-shadow:
+    inset 0 0 0 1px var(--win-frame-border),
+    inset 0 0 12px var(--win-frame-shadow);
+}
+
 /* OS-specific top titlebar (Windows & Linux, sits inside right main pane only) */
 .os-titlebar {
   display: none;
