@@ -10,6 +10,8 @@ import {
 import {
   Activity,
   Globe,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRight,
   Plus,
   RefreshCw,
@@ -43,12 +45,14 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const network = useAppStore((s) => s.network);
   const servers = useAppStore((s) => s.servers);
   const selectedServerId = useAppStore((s) => s.selectedServerId);
+  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const aiOpen = useAppStore((s) => s.aiOpen);
   const diagOpen = useAppStore((s) => s.diagOpen);
   const diagState = useAppStore((s) => s.diagState);
   const syncing = useAppStore((s) => s.syncing);
 
   const setActiveView = useAppStore((s) => s.setActiveView);
+  const toggleSidebarCollapsed = useAppStore((s) => s.toggleSidebarCollapsed);
   const setSelectedServerId = useAppStore((s) => s.setSelectedServerId);
   const setAiScope = useAppStore((s) => s.setAiScope);
   const setConnected = useAppStore((s) => s.setConnected);
@@ -255,104 +259,122 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     </div>
   );
 
+  const hostMonogram = (name: string): string => {
+    const clean = name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '');
+    return (clean.slice(0, 2) || name.slice(0, 2)).toUpperCase();
+  };
+
   return (
     <div className="desktop-window">
-      {/* Windows / Linux OS-authentic Titlebar */}
-      <div className="os-titlebar" data-tauri-drag-region>
-        <div className="os-tb-left">
-          {os !== 'linux' && <BrandMark size={14} />}
-          <span className="os-tb-title-win">OpenTruth Client</span>
-        </div>
-        <div className="os-tb-center" data-tauri-drag-region>OpenTruth Client</div>
-        <div className="win-controls">
-          <button
-            className="win-ctrl"
-            type="button"
-            aria-label="最小化"
-            onClick={() => void handleMinimize()}
-          >
-            <WinMinIcon />
-          </button>
-          <button
-            className="win-ctrl"
-            type="button"
-            aria-label="最大化"
-            onClick={() => void handleMaximizeOrExpand()}
-          >
-            <WinMaxIcon />
-          </button>
-          <button
-            className="win-ctrl close"
-            type="button"
-            aria-label="关闭"
-            onClick={() => void handleCloseWindow()}
-          >
-            <WinCloseIcon />
-          </button>
-        </div>
-        <div className="linux-controls">
-          <button
-            className="linux-ctrl"
-            type="button"
-            aria-label="最小化"
-            onClick={() => void handleMinimize()}
-          >
-            <WinMinIcon />
-          </button>
-          <button
-            className="linux-ctrl"
-            type="button"
-            aria-label="最大化"
-            onClick={() => void handleMaximizeOrExpand()}
-          >
-            <WinMaxIcon />
-          </button>
-          <button
-            className="linux-ctrl close"
-            type="button"
-            aria-label="关闭"
-            onClick={() => void handleCloseWindow()}
-          >
-            <WinCloseIcon />
-          </button>
-        </div>
-      </div>
-
       <div className="app-split">
-        {/* Pane 1: Left Navigation Rail */}
-        <aside className="nav-rail">
+        {/* Pane 1: Full-Height Collapsible Left Navigation Rail */}
+        <aside className={`nav-rail${sidebarCollapsed ? ' collapsed' : ''}`}>
           <div className="rail-brand" data-tauri-drag-region>
-            <div className="traffic-lights" role="group" aria-label="窗口控制">
-              <button
-                type="button"
-                className="tl-dot tl-close"
-                aria-label="关闭窗口"
-                onClick={() => void handleCloseWindow()}
-              />
-              <button
-                type="button"
-                className="tl-dot tl-min"
-                aria-label="最小化窗口"
-                onClick={() => void handleMinimize()}
-              />
-              <button
-                type="button"
-                className="tl-dot tl-max"
-                aria-label="最大化或切换窗口尺寸"
-                onClick={() => void handleMaximizeOrExpand()}
-              />
-            </div>
-            <div className="rail-wordmark">
-              <BrandMark size={16} />
-              <span>OpenTruth</span>
-            </div>
+            {sidebarCollapsed ? (
+              <BrandMark size={20} />
+            ) : (
+              <>
+                <div className="rail-brand-left" data-tauri-drag-region>
+                  <div className="traffic-lights" role="group" aria-label="窗口控制">
+                    <button
+                      type="button"
+                      className="tl-dot tl-close"
+                      aria-label="关闭窗口"
+                      onClick={() => void handleCloseWindow()}
+                    />
+                    <button
+                      type="button"
+                      className="tl-dot tl-min"
+                      aria-label="最小化窗口"
+                      onClick={() => void handleMinimize()}
+                    />
+                    <button
+                      type="button"
+                      className="tl-dot tl-max"
+                      aria-label="最大化或切换窗口尺寸"
+                      onClick={() => void handleMaximizeOrExpand()}
+                    />
+                  </div>
+                  <div className="rail-wordmark">
+                    <BrandMark size={16} />
+                    <span>OpenTruth</span>
+                  </div>
+                </div>
+                <Tooltip.Root>
+                  <Tooltip.Trigger asChild>
+                    <button
+                      type="button"
+                      className="rail-mini-btn"
+                      aria-label={t('shell.collapseSidebar')}
+                      onClick={toggleSidebarCollapsed}
+                    >
+                      <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  </Tooltip.Trigger>
+                  <Tooltip.Portal>
+                    <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                      {t('shell.collapseSidebar')} ({shortcutLabel('B', os)})
+                      <Tooltip.Arrow className="radix-tooltip-arrow" />
+                    </Tooltip.Content>
+                  </Tooltip.Portal>
+                </Tooltip.Root>
+              </>
+            )}
           </div>
 
           <div className="rail-scroll">
+            {sidebarCollapsed && (
+              <div className="collapsed-expand-wrap">
+                <Tooltip.Root>
+                  <Tooltip.Trigger asChild>
+                    <button
+                      type="button"
+                      className="nav-item collapsed-icon-btn"
+                      aria-label={t('shell.expandSidebar')}
+                      onClick={toggleSidebarCollapsed}
+                    >
+                      <PanelLeftOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  </Tooltip.Trigger>
+                  <Tooltip.Portal>
+                    <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                      {t('shell.expandSidebar')} ({shortcutLabel('B', os)})
+                      <Tooltip.Arrow className="radix-tooltip-arrow" />
+                    </Tooltip.Content>
+                  </Tooltip.Portal>
+                </Tooltip.Root>
+              </div>
+            )}
+
             <nav className="nav-group" aria-label="主导航">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeView === item.id;
+                if (sidebarCollapsed) {
+                  return (
+                    <Tooltip.Root key={item.id}>
+                      <Tooltip.Trigger asChild>
+                        <button
+                          type="button"
+                          className={`nav-item collapsed-icon-btn${isActive ? ' active' : ''}`}
+                          aria-label={item.label}
+                          onClick={() => setActiveView(item.id)}
+                        >
+                          <span className="nav-icon">
+                            <Icon size={17} aria-hidden="true" />
+                          </span>
+                        </button>
+                      </Tooltip.Trigger>
+                      <Tooltip.Portal>
+                        <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                          {item.label}
+                          {item.count !== undefined ? ` (${item.count})` : ''}
+                          <Tooltip.Arrow className="radix-tooltip-arrow" />
+                        </Tooltip.Content>
+                      </Tooltip.Portal>
+                    </Tooltip.Root>
+                  );
+                }
                 return (
                   <button
                     key={item.id}
@@ -376,155 +398,303 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
 
             <div className="rail-divider" />
 
-            <div className="rail-section-head">
-              <span>{t('shell.sectionServers')}</span>
-              <Tooltip.Root>
-                <Tooltip.Trigger asChild>
-                  <button
-                    type="button"
-                    className="rail-mini-btn"
-                    aria-label={t('shell.addServerTip')}
-                    onClick={() => openModal('addServer')}
-                  >
-                    <Plus size={13} aria-hidden="true" />
-                  </button>
-                </Tooltip.Trigger>
-                <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
-                  {t('shell.addServerTip')}
-                  <Tooltip.Arrow className="radix-tooltip-arrow" />
-                </Tooltip.Content>
-              </Tooltip.Root>
-            </div>
+            {sidebarCollapsed ? (
+              <div className="collapsed-host-list">
+                <Tooltip.Root>
+                  <Tooltip.Trigger asChild>
+                    <button
+                      type="button"
+                      className="nav-item collapsed-icon-btn"
+                      aria-label={t('shell.addServerTip')}
+                      onClick={() => openModal('addServer')}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                    </button>
+                  </Tooltip.Trigger>
+                  <Tooltip.Portal>
+                    <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                      {t('shell.addServerTip')}
+                      <Tooltip.Arrow className="radix-tooltip-arrow" />
+                    </Tooltip.Content>
+                  </Tooltip.Portal>
+                </Tooltip.Root>
 
-            <div>
-              {servers.map((srv) => {
-                const isActive =
-                  activeView === 'servers' && selectedServerId === srv.id;
-                const dotCls =
-                  srv.status === 'ok'
-                    ? 'dot-ok'
-                    : srv.status === 'warn'
-                      ? 'dot-warn'
-                      : 'dot-err';
-                return (
-                  <button
-                    key={srv.id}
-                    type="button"
-                    className={`pinned-server${isActive ? ' active' : ''}`}
-                    title={`${srv.name} · ${srv.username}@${srv.host}:${srv.port} (load ${srv.load_1m.toFixed(2)})`}
-                    onClick={() => {
-                      setSelectedServerId(srv.id);
-                      setAiScope({ type: 'single', server_id: srv.id });
-                      setActiveView('servers');
-                    }}
-                  >
-                    <span className="pinned-left">
-                      <span className={`status-dot ${dotCls}`} />
-                      <span className="pinned-name">{srv.name}</span>
-                    </span>
-                    <span className="nav-count">{srv.cpu_pct}%</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Bottom Connection Dock */}
-          <div className="conn-dock">
-            <div className="conn-dock-info">
-              <div className="dock-status-row">
-                <div className="conn-dock-status">
-                  <span
-                    className={`status-dot ${
-                      connected ? 'dot-ok' : 'dot-muted'
-                    }`}
-                  />
-                  <span>{connected ? t('shell.statusProtected') : t('shell.statusDisconnected')}</span>
-                </div>
-                <span
-                  className={`dock-latency tabular${
-                    !connected
-                      ? ' muted'
-                      : (activeRoute?.latency_ms ?? 0) >= 100
-                        ? ' warn'
-                        : ''
-                  }`}
-                >
-                  {connected
-                    ? `${activeRoute?.latency_ms ?? '--'} ms`
-                    : t('shell.standby')}
-                </span>
+                {servers.map((srv) => {
+                  const isActive =
+                    activeView === 'servers' && selectedServerId === srv.id;
+                  const dotCls =
+                    srv.status === 'ok'
+                      ? 'dot-ok'
+                      : srv.status === 'warn'
+                        ? 'dot-warn'
+                        : 'dot-err';
+                  return (
+                    <Tooltip.Root key={srv.id}>
+                      <Tooltip.Trigger asChild>
+                        <button
+                          type="button"
+                          className={`pinned-server collapsed-host-btn${isActive ? ' active' : ''}`}
+                          aria-label={srv.name}
+                          onClick={() => {
+                            setSelectedServerId(srv.id);
+                            setAiScope({ type: 'single', server_id: srv.id });
+                            setActiveView('servers');
+                          }}
+                        >
+                          <span className={`status-dot ${dotCls}`} />
+                          <span>{hostMonogram(srv.name)}</span>
+                        </button>
+                      </Tooltip.Trigger>
+                      <Tooltip.Portal>
+                        <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                          {srv.name} · CPU {srv.cpu_pct}%
+                          <Tooltip.Arrow className="radix-tooltip-arrow" />
+                        </Tooltip.Content>
+                      </Tooltip.Portal>
+                    </Tooltip.Root>
+                  );
+                })}
               </div>
-              <div
-                className="conn-dock-meta"
-                title={
-                  connected
-                    ? activeRoute?.name ?? t('shell.directStandby')
-                    : t('shell.directStandby')
-                }
-              >
-                {connected
-                  ? activeRoute?.name ?? t('shell.directStandby')
-                  : t('shell.directStandby')}
-              </div>
-            </div>
-
-            <Switch.Root
-              className="radix-switch-root"
-              checked={connected}
-              onCheckedChange={(checked) => void setConnected(checked)}
-              aria-label="全局保护开关"
-            >
-              <Switch.Thumb className="radix-switch-thumb" />
-            </Switch.Root>
-          </div>
-        </aside>
-
-        {/* Pane 2 + Pane 3: Resizable Center Workspace & Collapsible AI Sidecar */}
-        {isNarrow ? (
-          <>
-            {centerPane}
-            {aiOpen && (
+            ) : (
               <>
-                <div
-                  className="ai-drawer-backdrop"
-                  onClick={() => setAiOpen(false)}
-                />
-                <div className="ai-drawer-panel">
-                  <AiSidecar />
+                <div className="rail-section-head">
+                  <span>{t('shell.sectionServers')}</span>
+                  <Tooltip.Root>
+                    <Tooltip.Trigger asChild>
+                      <button
+                        type="button"
+                        className="rail-mini-btn"
+                        aria-label={t('shell.addServerTip')}
+                        onClick={() => openModal('addServer')}
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                      </button>
+                    </Tooltip.Trigger>
+                    <Tooltip.Content className="radix-tooltip-content" sideOffset={5}>
+                      {t('shell.addServerTip')}
+                      <Tooltip.Arrow className="radix-tooltip-arrow" />
+                    </Tooltip.Content>
+                  </Tooltip.Root>
+                </div>
+
+                <div>
+                  {servers.map((srv) => {
+                    const isActive =
+                      activeView === 'servers' && selectedServerId === srv.id;
+                    const dotCls =
+                      srv.status === 'ok'
+                        ? 'dot-ok'
+                        : srv.status === 'warn'
+                          ? 'dot-warn'
+                          : 'dot-err';
+                    return (
+                      <button
+                        key={srv.id}
+                        type="button"
+                        className={`pinned-server${isActive ? ' active' : ''}`}
+                        title={`${srv.name} · ${srv.username}@${srv.host}:${srv.port} (load ${srv.load_1m.toFixed(2)})`}
+                        onClick={() => {
+                          setSelectedServerId(srv.id);
+                          setAiScope({ type: 'single', server_id: srv.id });
+                          setActiveView('servers');
+                        }}
+                      >
+                        <span className="pinned-left">
+                          <span className={`status-dot ${dotCls}`} />
+                          <span className="pinned-name">{srv.name}</span>
+                        </span>
+                        <span className="nav-count">{srv.cpu_pct}%</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </>
             )}
-          </>
-        ) : (
-          <Group orientation="horizontal" className="split-panel-group">
-            <Panel minSize="45%">
-              {centerPane}
-            </Panel>
+          </div>
 
-            <Separator
-              className="resize-handle-v"
-              disabled={!aiOpen}
-              style={!aiOpen ? { width: 0, borderLeft: 'none', pointerEvents: 'none' } : undefined}
-            />
+          {/* Bottom Connection Dock */}
+          {sidebarCollapsed ? (
+            <Tooltip.Root>
+              <Tooltip.Trigger asChild>
+                <div className="conn-dock collapsed">
+                  <span
+                    className={`status-dot ${connected ? 'dot-ok' : 'dot-muted'}`}
+                  />
+                  <Switch.Root
+                    className="radix-switch-root"
+                    checked={connected}
+                    onCheckedChange={(checked) => void setConnected(checked)}
+                    aria-label="全局保护开关"
+                  >
+                    <Switch.Thumb className="radix-switch-thumb" />
+                  </Switch.Root>
+                </div>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content className="radix-tooltip-content" side="right" sideOffset={8}>
+                  {connected ? t('shell.statusProtected') : t('shell.statusDisconnected')} ·{' '}
+                  {connected ? activeRoute?.name ?? t('shell.directStandby') : t('shell.directStandby')}
+                  <Tooltip.Arrow className="radix-tooltip-arrow" />
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+          ) : (
+            <div className="conn-dock">
+              <div className="conn-dock-info">
+                <div className="dock-status-row">
+                  <div className="conn-dock-status">
+                    <span
+                      className={`status-dot ${
+                        connected ? 'dot-ok' : 'dot-muted'
+                      }`}
+                    />
+                    <span>{connected ? t('shell.statusProtected') : t('shell.statusDisconnected')}</span>
+                  </div>
+                  <span
+                    className={`dock-latency tabular${
+                      !connected
+                        ? ' muted'
+                        : (activeRoute?.latency_ms ?? 0) >= 100
+                          ? ' warn'
+                          : ''
+                    }`}
+                  >
+                    {connected
+                      ? `${activeRoute?.latency_ms ?? '--'} ms`
+                      : t('shell.standby')}
+                  </span>
+                </div>
+                <div
+                  className="conn-dock-meta"
+                  title={
+                    connected
+                      ? activeRoute?.name ?? t('shell.directStandby')
+                      : t('shell.directStandby')
+                  }
+                >
+                  {connected
+                    ? activeRoute?.name ?? t('shell.directStandby')
+                    : t('shell.directStandby')}
+                </div>
+              </div>
 
-            <Panel
-              panelRef={aiPanelRef}
-              collapsible
-              collapsedSize={0}
-              defaultSize={0}
-              minSize={300}
-              maxSize={480}
-              onResize={(panelSize) => {
-                if (!syncingPanelRef.current && panelSize.inPixels === 0 && aiOpen) {
-                  setAiOpen(false);
-                }
-              }}
-            >
-              {aiOpen && <AiSidecar />}
-            </Panel>
-          </Group>
-        )}
+              <Switch.Root
+                className="radix-switch-root"
+                checked={connected}
+                onCheckedChange={(checked) => void setConnected(checked)}
+                aria-label="全局保护开关"
+              >
+                <Switch.Thumb className="radix-switch-thumb" />
+              </Switch.Root>
+            </div>
+          )}
+        </aside>
+
+        {/* Right Window Content (Top Frameless Drag & Window Controls + Split Workspace/AI) */}
+        <div className="window-main">
+          <div className="os-titlebar" data-tauri-drag-region>
+            <div className="win-controls">
+              <button
+                className="win-ctrl"
+                type="button"
+                aria-label="最小化"
+                onClick={() => void handleMinimize()}
+              >
+                <WinMinIcon />
+              </button>
+              <button
+                className="win-ctrl"
+                type="button"
+                aria-label="最大化"
+                onClick={() => void handleMaximizeOrExpand()}
+              >
+                <WinMaxIcon />
+              </button>
+              <button
+                className="win-ctrl close"
+                type="button"
+                aria-label="关闭"
+                onClick={() => void handleCloseWindow()}
+              >
+                <WinCloseIcon />
+              </button>
+            </div>
+            <div className="linux-controls">
+              <button
+                className="linux-ctrl"
+                type="button"
+                aria-label="最小化"
+                onClick={() => void handleMinimize()}
+              >
+                <WinMinIcon />
+              </button>
+              <button
+                className="linux-ctrl"
+                type="button"
+                aria-label="最大化"
+                onClick={() => void handleMaximizeOrExpand()}
+              >
+                <WinMaxIcon />
+              </button>
+              <button
+                className="linux-ctrl close"
+                type="button"
+                aria-label="关闭"
+                onClick={() => void handleCloseWindow()}
+              >
+                <WinCloseIcon />
+              </button>
+            </div>
+          </div>
+
+          <div className="main-split-area">
+            {/* Pane 2 + Pane 3: Resizable Center Workspace & Collapsible AI Sidecar */}
+            {isNarrow ? (
+              <>
+                {centerPane}
+                {aiOpen && (
+                  <>
+                    <div
+                      className="ai-drawer-backdrop"
+                      onClick={() => setAiOpen(false)}
+                    />
+                    <div className="ai-drawer-panel">
+                      <AiSidecar />
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <Group orientation="horizontal" className="split-panel-group">
+                <Panel minSize="45%">
+                  {centerPane}
+                </Panel>
+
+                <Separator
+                  className="resize-handle-v"
+                  disabled={!aiOpen}
+                  style={!aiOpen ? { width: 0, borderLeft: 'none', pointerEvents: 'none' } : undefined}
+                />
+
+                <Panel
+                  panelRef={aiPanelRef}
+                  collapsible
+                  collapsedSize={0}
+                  defaultSize={0}
+                  minSize={300}
+                  maxSize={480}
+                  onResize={(panelSize) => {
+                    if (!syncingPanelRef.current && panelSize.inPixels === 0 && aiOpen) {
+                      setAiOpen(false);
+                    }
+                  }}
+                >
+                  {aiOpen && <AiSidecar />}
+                </Panel>
+              </Group>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

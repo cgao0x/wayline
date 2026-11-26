@@ -42,6 +42,7 @@ export const App: React.FC = () => {
   const setOs = useAppStore((s) => s.setOs);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
   const toggleStageExpanded = useAppStore((s) => s.toggleStageExpanded);
+  const toggleSidebarCollapsed = useAppStore((s) => s.toggleSidebarCollapsed);
   const toggleAiOpen = useAppStore((s) => s.toggleAiOpen);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
 
@@ -170,6 +171,12 @@ export const App: React.FC = () => {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebarCollapsed();
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName ?? '';
       const isEditable =
@@ -200,6 +207,7 @@ export const App: React.FC = () => {
     activeModal,
     setCommandPaletteOpen,
     toggleAiOpen,
+    toggleSidebarCollapsed,
     toggleStageExpanded,
   ]);
 

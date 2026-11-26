@@ -401,15 +401,14 @@ select.field-input option {
   box-shadow: none;
 }
 
-/* OS-specific top titlebar (Windows & Linux) */
+/* OS-specific top titlebar (Windows & Linux, sits inside right main pane only) */
 .os-titlebar {
   display: none;
   height: 32px;
   flex-shrink: 0;
-  background: var(--sidebar-bg);
-  border-bottom: 1px solid var(--border);
+  background: var(--surface-bg);
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 0 12px;
   user-select: none;
 }
@@ -419,40 +418,19 @@ select.field-input option {
   display: flex;
 }
 
-[data-os="linux"] .os-titlebar {
-  height: 34px;
-  background: var(--surface-bg);
+[data-os="windows"] .os-titlebar {
+  padding-right: 0;
 }
 
-.os-tb-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.os-tb-center {
-  display: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-[data-os="linux"] .os-tb-center {
-  display: block;
-}
-
-[data-os="linux"] .os-tb-title-win {
-  display: none;
+[data-os="windows"] .workspace-header,
+[data-os="linux"] .workspace-header {
+  height: 44px;
 }
 
 .win-controls {
   display: none;
   align-items: center;
   height: 100%;
-  margin-right: -12px;
 }
 
 [data-os="windows"] .win-controls {
@@ -532,6 +510,24 @@ select.field-input option {
   position: relative;
 }
 
+.window-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-bg);
+}
+
+.main-split-area {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
 .split-panel-group {
   flex: 1;
   min-width: 0;
@@ -564,7 +560,7 @@ select.field-input option {
   border-left-color: var(--accent);
 }
 
-/* Pane 1: Left Navigation Rail */
+/* Pane 1: Full-Height Collapsible Left Navigation Rail */
 .nav-rail {
   width: 224px;
   flex-shrink: 0;
@@ -573,15 +569,91 @@ select.field-input option {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  transition: width var(--dur-base) var(--ease-out-quint);
+}
+
+.nav-rail.collapsed {
+  width: 56px;
 }
 
 .rail-brand {
   height: 48px;
-  padding: 0 16px;
+  padding: 0 12px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rail-brand-left {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
+}
+
+.nav-rail.collapsed .rail-brand {
+  padding: 0;
+  justify-content: center;
+}
+
+.nav-rail.collapsed .rail-scroll {
+  padding: 4px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.nav-rail.collapsed .nav-group {
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+.collapsed-expand-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.collapsed-icon-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 8px;
+}
+
+.collapsed-host-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.collapsed-host-btn {
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.conn-dock.collapsed {
+  padding: 12px 6px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.conn-dock.collapsed .radix-switch-root {
+  transform: scale(0.86);
 }
 
 .traffic-lights {
@@ -3287,6 +3359,10 @@ select.field-input {
 @media (max-width: 960px) {
   .nav-rail {
     width: 176px;
+  }
+
+  .nav-rail.collapsed {
+    width: 56px;
   }
 
   .workspace-header {

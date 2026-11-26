@@ -4,6 +4,26 @@
 
 import { create } from 'zustand';
 import { listen } from '@tauri-apps/api/event';
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'opentruth:sidebar_collapsed_v1';
+
+function loadSidebarCollapsed(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveSidebarCollapsed(collapsed: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
+}
 import {
   type AddServerWithPassphraseParams,
   bridge,
@@ -298,6 +318,7 @@ export interface AppStoreState {
   languagePreference: LanguagePreference;
   locale: ResolvedLocale;
   stageExpanded: boolean;
+  sidebarCollapsed: boolean;
   activeView: ActiveView;
   aiOpen: boolean;
   commandPaletteOpen: boolean;
@@ -356,6 +377,8 @@ export interface AppStoreState {
   setLanguagePreference: (pref: LanguagePreference) => void;
   syncSystemLanguage: () => void;
   toggleStageExpanded: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebarCollapsed: () => void;
   setActiveView: (view: ActiveView) => void;
   setAiOpen: (open: boolean) => void;
   toggleAiOpen: () => void;
@@ -452,6 +475,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   languagePreference: initialLangPref,
   locale: resolveLanguagePreference(initialLangPref),
   stageExpanded: false,
+  sidebarCollapsed: loadSidebarCollapsed(),
   activeView: 'routes',
   aiOpen: false,
   commandPaletteOpen: false,
@@ -567,6 +591,17 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   },
 
   toggleStageExpanded: () => set((s) => ({ stageExpanded: !s.stageExpanded })),
+
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    saveSidebarCollapsed(sidebarCollapsed);
+    set({ sidebarCollapsed });
+  },
+
+  toggleSidebarCollapsed: () => {
+    const next = !get().sidebarCollapsed;
+    saveSidebarCollapsed(next);
+    set({ sidebarCollapsed: next });
+  },
 
   setActiveView: (activeView) => set({ activeView }),
 
