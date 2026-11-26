@@ -3719,6 +3719,19 @@ select.field-input {
   font-size: 12.5px;
 }
 
+.ai-md-heading.level-4,
+.ai-md-heading.level-5,
+.ai-md-heading.level-6 {
+  font-size: 12px;
+  color: var(--ink-primary);
+}
+
+.ai-md-hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 8px 0;
+}
+
 .ai-md-list {
   margin: 4px 0 6px;
   padding-left: 18px;

@@ -146,7 +146,7 @@ function renderMarkdownBlocks(
 
       flushLists(`${segIdx}-${lineIdx}`);
 
-      const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+      const hMatch = trimmed.match(/^(#{1,6})\s+(.+?)(?:\s+#+)?$/);
       if (hMatch) {
         elements.push(
           <div
@@ -156,6 +156,11 @@ function renderMarkdownBlocks(
             {renderInlineFormatted(hMatch[2])}
           </div>
         );
+        return;
+      }
+
+      if (/^(?:[-*_]\s*){3,}$/.test(trimmed)) {
+        elements.push(<hr key={`${segIdx}-hr-${lineIdx}`} className="ai-md-hr" />);
         return;
       }
 
