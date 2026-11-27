@@ -46,6 +46,7 @@ jobs:
           if ! gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create "$TAG" \
               -R "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
               --draft \
               --title "Wayline $TAG" \
               --notes $'Cross-platform desktop installers for **Wayline** with bundled `mihomo` ('"$MIHOMO_VERSION"$') and `wl-daemon`.\n\n### Downloads\n- **Windows (x64)**: `Wayline_*_x64-setup.exe` (NSIS installer)\n- **Linux (x86_64)**: `Wayline_*_amd64.deb` (Debian/Ubuntu package)\n- **macOS (Apple Silicon)**: `Wayline_*_aarch64.dmg`\n- **macOS (Intel)**: `Wayline_*_x64.dmg`'
@@ -111,12 +112,16 @@ jobs:
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
+            libayatana-appindicator3-dev \
             librsvg2-dev \
+            libxdo-dev \
             patchelf \
             libdbus-1-dev \
             libssl-dev \
             build-essential \
             dpkg \
+            file \
+            wget \
             curl \
             gzip
 
@@ -169,8 +174,21 @@ jobs:
           chmod +x "$BIN_DIR/mihomo-${{ matrix.target }}"
 
       - name: Build Tauri release bundle (${{ matrix.bundle }})
+        if: matrix.os != 'macos-latest'
         working-directory: apps/wl-app/src-tauri
-        run: tauri build --config tauri.release.conf.json --bundles ${{ matrix.bundle }} ${{ matrix.target_flag }}
+        env:
+          CI: 'true'
+        run: tauri build --ci --config tauri.release.conf.json --bundles ${{ matrix.bundle }} ${{ matrix.target_flag }}
+
+      - name: Build Tauri release bundle (${{ matrix.bundle }} - macOS)
+        if: matrix.os == 'macos-latest'
+        working-directory: apps/wl-app/src-tauri
+        shell: bash
+        env:
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          tauri build --ci --config tauri.release.conf.json --bundles ${{ matrix.bundle }} ${{ matrix.target_flag }} || (sleep 5 && tauri build --ci --config tauri.release.conf.json --bundles ${{ matrix.bundle }} ${{ matrix.target_flag }})
 
       - name: Upload installer asset to GitHub Release (Windows)
         if: matrix.os == 'windows-latest'
@@ -191,7 +209,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ needs.prepare-release.outputs.tag }}"
-          mapfile -t FILES < <(find target/release/bundle/deb -maxdepth 1 -type f -name '*.deb')
+          FILES=()
+          while IFS= read -r f; do
+            FILES+=("$f")
+          done < <(find target/release/bundle/deb -maxdepth 1 -type f -name '*.deb')
           if [ "${#FILES[@]}" -eq 0 ]; then
             echo "No .deb bundle produced" >&2
             exit 1
@@ -206,7 +227,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ needs.prepare-release.outputs.tag }}"
-          mapfile -t FILES < <(find "target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg')
+          FILES=()
+          while IFS= read -r f; do
+            FILES+=("$f")
+          done < <(find "target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -type f -name '*.dmg')
           if [ "${#FILES[@]}" -eq 0 ]; then
             echo "No .dmg bundle produced" >&2
             exit 1

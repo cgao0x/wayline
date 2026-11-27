@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "io.wayline.client",
   "build": {
-    "beforeDevCommand": "bun run --cwd ../ui dev",
+    "beforeDevCommand": "bun run --cwd ui dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "bun run --cwd ../ui build",
+    "beforeBuildCommand": "bun run --cwd ui build",
     "frontendDist": "../ui/dist"
   },
   "app": {
@@ -34,9 +34,14 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Wayline",
+    "shortDescription": "Wayline cross-platform secure network & AI server ops client",
+    "longDescription": "Cross-platform desktop client combining mihomo proxy routing, SSH server operations, and AI-assisted workflows.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.png",
       "icons/icon.ico"
     ],

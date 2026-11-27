@@ -109,6 +109,7 @@ pub async fn sys_get_tun_status(state: State<'_, AppState>) -> AppResult<TunPriv
 #[tauri::command]
 #[specta::specta]
 pub async fn sys_enable_tun_with_elevation(
+    #[cfg_attr(not(windows), allow(unused_variables))]
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<TunElevationResultDto> {

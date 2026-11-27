@@ -3,6 +3,7 @@ name = "wl-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors = ["Wayline Contributors"]
 description = "Wayline Desktop Tauri v2 shell, IPC command registry, system tray, and specta TypeScript bindings"
 
 [lib]
