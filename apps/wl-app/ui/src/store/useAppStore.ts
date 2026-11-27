@@ -851,17 +851,13 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     if (get().proxySwitching || get().tunElevating) return;
     set({ proxySwitching: true });
     try {
-      if (enabled) {
-        if (get().settings?.tun_mode || get().network?.tun_enabled) {
-          const ok = await get().updateSettings({ tun_mode: false });
-          if (!ok) return;
-        }
-        if (!get().network?.connected) {
-          await get().setConnected(true);
-        }
-      } else if (get().network?.connected && !get().network?.tun_enabled) {
-        await get().setConnected(false);
-      }
+      const network = await bridge.net_set_system_proxy(enabled);
+      set((s) => ({
+        network,
+        benchTimedOutIds: pruneTimedOutIds(s.benchTimedOutIds, network),
+      }));
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'err');
     } finally {
       set({ proxySwitching: false });
     }
@@ -872,10 +868,14 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     set({ proxySwitching: true });
     try {
       if (!enabled) {
-        if (get().network?.connected && get().network?.tun_enabled) {
-          await get().setConnected(false);
-        }
-        await get().toggleTunMode(false);
+        set({ tunManualCommand: null });
+        const network = await bridge.net_set_tun_enabled(false);
+        set((s) => ({
+          network,
+          benchTimedOutIds: pruneTimedOutIds(s.benchTimedOutIds, network),
+        }));
+        await get().loadSettings();
+        void get().loadTunStatus();
         return;
       }
 

@@ -24,6 +24,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new().commands(collect_commands![
         commands::net::net_get_snapshot,
         commands::net::net_set_connected,
+        commands::net::net_set_system_proxy,
+        commands::net::net_set_tun_enabled,
         commands::net::net_select_route,
         commands::net::net_set_routing_mode,
         commands::net::net_benchmark_routes,

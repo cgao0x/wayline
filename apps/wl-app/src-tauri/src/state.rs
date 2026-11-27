@@ -53,7 +53,6 @@ enum SystemProxyBackup {
 pub struct LocalMihomoProcess {
     child: Child,
     runtime_dir: PathBuf,
-    proxy_backup: Option<SystemProxyBackup>,
 }
 
 /// RAII guard for a headless benchmark-only `mihomo` child process (no TUN, no system proxy).
@@ -82,9 +81,6 @@ impl Drop for LocalMihomoProcess {
         {
             let _ = &self.runtime_dir;
         }
-        if let Some(backup) = self.proxy_backup.take() {
-            restore_system_proxy(&backup);
-        }
     }
 }
 
@@ -105,6 +101,10 @@ pub struct AppState {
     pub ai_orchestrator: AiOrchestrator,
     pub connected: Arc<AtomicBool>,
     pub tun_active: Arc<AtomicBool>,
+    /// User wants the OS-level system proxy pointed at the local mixed port.
+    /// Independent from TUN: both may be on, or either alone.
+    pub system_proxy_active: Arc<AtomicBool>,
+    system_proxy_backup: Arc<Mutex<Option<SystemProxyBackup>>>,
     pub daemon_managed: Arc<AtomicBool>,
     pub active_mixed_port: Arc<AtomicU16>,
     pub last_mixed_port: Arc<AtomicU16>,
@@ -189,6 +189,8 @@ impl AppState {
             ai_orchestrator,
             connected: Arc::new(AtomicBool::new(false)),
             tun_active: Arc::new(AtomicBool::new(false)),
+            system_proxy_active: Arc::new(AtomicBool::new(false)),
+            system_proxy_backup: Arc::new(Mutex::new(None)),
             daemon_managed: Arc::new(AtomicBool::new(false)),
             active_mixed_port: Arc::new(AtomicU16::new(0)),
             last_mixed_port: Arc::new(AtomicU16::new(0)),
@@ -212,6 +214,7 @@ impl AppState {
             routing_mode: settings.routing_mode,
             active_route_id: settings.active_route_id,
             tun_enabled: settings.tun_mode,
+            system_proxy_enabled: self.system_proxy_active.load(Ordering::SeqCst),
             auto_failover: settings.auto_failover,
             routes,
             subscriptions,
@@ -240,11 +243,10 @@ impl AppState {
         runtime_yaml: &str,
         controller_addr: &str,
         controller_secret: &str,
-        set_system_proxy: bool,
         proxy_port: u16,
         dns_port: u16,
     ) -> AppResult<MihomoClient> {
-        self.stop_local_mihomo().await;
+        self.stop_mihomo_process_only().await;
 
         let exe_path = find_mihomo_binary()?;
         let runtime_dir = self
@@ -327,16 +329,9 @@ impl AppState {
             });
         }
 
-        let proxy_backup = if set_system_proxy {
-            Some(enable_system_proxy(proxy_port)?)
-        } else {
-            None
-        };
-
         *self.local_mihomo.lock().await = Some(LocalMihomoProcess {
             child,
             runtime_dir,
-            proxy_backup,
         });
         *self.mihomo.write().await = Some(client.clone());
         *self.prev_traffic_sample.lock().await = None;
@@ -362,7 +357,94 @@ impl AppState {
         }
     }
 
+    /// Full disconnect: stops the core and restores the OS system proxy.
     pub async fn stop_local_mihomo(&self) {
+        self.stop_mihomo_process_only().await;
+        self.system_proxy_active.store(false, Ordering::SeqCst);
+        self.clear_os_system_proxy().await;
+    }
+
+    /// Point the OS system proxy at the running mixed port (keeps the first backup).
+    pub async fn apply_os_system_proxy(&self) -> AppResult<()> {
+        let port = self.active_mixed_port.load(Ordering::SeqCst);
+        if port == 0 {
+            return Ok(());
+        }
+        let backup = enable_system_proxy(port)?;
+        let mut slot = self.system_proxy_backup.lock().await;
+        if slot.is_none() {
+            *slot = Some(backup);
+        }
+        Ok(())
+    }
+
+    pub async fn clear_os_system_proxy(&self) {
+        if let Some(backup) = self.system_proxy_backup.lock().await.take() {
+            restore_system_proxy(&backup);
+        }
+    }
+
+    /// Toggle the system proxy independently of TUN.
+    pub async fn set_system_proxy_enabled(&self, enabled: bool) -> AppResult<()> {
+        if enabled {
+            if !self.connected.load(Ordering::SeqCst) {
+                // Disconnected: TUN is off too, so start without TUN.
+                if self.db.get_settings()?.tun_mode {
+                    let updated = self.db.update_settings(SettingsPatch {
+                        tun_mode: Some(false),
+                        ..Default::default()
+                    })?;
+                    self.event_bus.publish(BusEvent::SettingsChanged(updated));
+                }
+                self.system_proxy_active.store(true, Ordering::SeqCst);
+                if let Err(err) = self.connect_active_mihomo().await {
+                    self.system_proxy_active.store(false, Ordering::SeqCst);
+                    return Err(err);
+                }
+                return Ok(());
+            }
+            self.system_proxy_active.store(true, Ordering::SeqCst);
+            self.apply_os_system_proxy().await
+        } else {
+            self.system_proxy_active.store(false, Ordering::SeqCst);
+            self.clear_os_system_proxy().await;
+            if self.connected.load(Ordering::SeqCst) && !self.tun_active.load(Ordering::SeqCst) {
+                self.stop_local_mihomo().await;
+            }
+            Ok(())
+        }
+    }
+
+    /// Toggle TUN independently of the system proxy. `tun_mode` in the DB is the switch.
+    pub async fn set_tun_enabled(&self, enabled: bool) -> AppResult<()> {
+        let prev = self.db.get_settings()?;
+        if prev.tun_mode != enabled {
+            let updated = self.db.update_settings(SettingsPatch {
+                tun_mode: Some(enabled),
+                ..Default::default()
+            })?;
+            self.event_bus.publish(BusEvent::SettingsChanged(updated));
+        }
+        let connected = self.connected.load(Ordering::SeqCst);
+        if enabled {
+            if connected {
+                self.reload_active_mihomo_config().await
+            } else {
+                self.connect_active_mihomo().await
+            }
+        } else if connected {
+            if self.system_proxy_active.load(Ordering::SeqCst) {
+                self.reload_active_mihomo_config().await
+            } else {
+                self.stop_local_mihomo().await;
+                Ok(())
+            }
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn stop_mihomo_process_only(&self) {
         self.connected.store(false, Ordering::SeqCst);
         self.tun_active.store(false, Ordering::SeqCst);
         self.active_mixed_port.store(0, Ordering::SeqCst);
@@ -379,6 +461,15 @@ impl AppState {
     /// Connect using current DB settings, dynamically probed ports, direct elevated/cap TUN,
     /// wl-daemon TUN, or honest fallback to system proxy.
     pub async fn connect_active_mihomo(&self) -> AppResult<()> {
+        self.connect_active_mihomo_inner().await?;
+        // The mixed port changes on every restart; re-point the OS proxy if requested.
+        if self.system_proxy_active.load(Ordering::SeqCst) {
+            self.apply_os_system_proxy().await?;
+        }
+        Ok(())
+    }
+
+    async fn connect_active_mihomo_inner(&self) -> AppResult<()> {
         let mut settings = self.db.get_settings()?;
         let routes = self.db.list_routes_with_ir()?;
         if routes.is_empty() {
@@ -428,7 +519,6 @@ impl AppState {
                         &compiled_tun.yaml,
                         &compiled_tun.controller_addr,
                         &compiled_tun.controller_secret,
-                        false,
                         mixed_port,
                         dns_port,
                     )
@@ -462,6 +552,8 @@ impl AppState {
                     tracing::warn!(
                         "TUN 权限或守护进程暂未就绪，已自动回退为系统代理模式 (tun=false): {reason}"
                     );
+                    // Nothing else would protect traffic after the fallback, so turn the system proxy on.
+                    self.system_proxy_active.store(true, Ordering::SeqCst);
                     let updated = self.db.update_settings(SettingsPatch {
                         tun_mode: Some(false),
                         ..Default::default()
@@ -490,7 +582,6 @@ impl AppState {
                 &compiled.yaml,
                 &compiled.controller_addr,
                 &compiled.controller_secret,
-                true,
                 mixed_port,
                 dns_port,
             )
@@ -533,7 +624,7 @@ impl AppState {
         &self,
         compiled: &wl_net::compiler::CompiledRuntimeConfig,
     ) -> Result<MihomoClient, String> {
-        self.stop_local_mihomo().await;
+        self.stop_mihomo_process_only().await;
         let res = self
             .daemon
             .core_start(CoreStartParams {
@@ -593,7 +684,12 @@ impl AppState {
         let is_daemon = self.daemon_managed.load(Ordering::SeqCst);
         let current_tun = self.tun_active.load(Ordering::SeqCst);
         if settings.tun_mode != current_tun {
-            self.connect_active_mihomo().await?;
+            if !settings.tun_mode && !self.system_proxy_active.load(Ordering::SeqCst) {
+                // TUN turned off and no system proxy requested: nothing left to run.
+                self.stop_local_mihomo().await;
+            } else {
+                self.connect_active_mihomo().await?;
+            }
             let snap = self.build_network_snapshot()?;
             self.event_bus
                 .publish(BusEvent::NetworkSnapshotChanged(snap));

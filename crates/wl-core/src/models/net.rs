@@ -108,6 +108,7 @@ pub struct NetworkSnapshot {
     pub routing_mode: RoutingMode,
     pub active_route_id: Option<String>,
     pub tun_enabled: bool,
+    pub system_proxy_enabled: bool,
     pub auto_failover: bool,
     pub routes: Vec<RouteNode>,
     pub subscriptions: Vec<SubscriptionInfo>,

@@ -75,6 +75,13 @@ pub struct RealityOptsIR {
     pub public_key: String,
     #[serde(rename = "short-id", skip_serializing_if = "Option::is_none")]
     pub short_id: Option<String>,
+    /// mihomo >= 1.19 needs this for servers that expect the X25519MLKEM768 key share.
+    #[serde(
+        rename = "support-x25519mlkem768",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub support_x25519mlkem768: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +231,7 @@ pub fn build_dual_path_nodes(spec: &DualPathSpec) -> (ProxyNodeIR, ProxyNodeIR) 
         reality_opts: Some(RealityOptsIR {
             public_key: spec.reality_public_key.clone(),
             short_id: Some(spec.reality_short_id.clone()),
+            support_x25519mlkem768: None,
         }),
         ws_opts: None,
         skip_cert_verify: None,
@@ -433,6 +441,11 @@ fn sanitize_yaml_proxy_mapping(val: &serde_yaml::Value) -> Option<ProxyNodeIR> {
             Some(RealityOptsIR {
                 public_key: pub_key,
                 short_id,
+                support_x25519mlkem768: rm
+                    .get(serde_yaml::Value::String(
+                        "support-x25519mlkem768".to_string(),
+                    ))
+                    .and_then(|x| x.as_bool()),
             })
         });
 
@@ -567,6 +580,7 @@ fn parse_proxy_uri(uri: &str) -> Option<ProxyNodeIR> {
         params.get("pbk").map(|pbk| RealityOptsIR {
             public_key: pbk.clone(),
             short_id: params.get("sid").cloned(),
+            support_x25519mlkem768: None,
         })
     } else {
         None
@@ -1310,6 +1324,16 @@ pub fn detect_external_tun_interface() -> Option<String> {
 /// Compile a hardened `mihomo` runtime YAML with forced controller isolation,
 /// TUN/DNS fake-ip protection, dual-path `fallback` strategy groups, and user rules.
 #[allow(clippy::too_many_arguments)]
+/// Reality nodes without an explicit setting get `support-x25519mlkem768: true`
+/// (matches Clash Verge; explicit `false` is preserved).
+fn default_reality_mlkem(ir: &mut ProxyNodeIR) {
+    if let Some(r) = ir.reality_opts.as_mut() {
+        if r.support_x25519mlkem768.is_none() {
+            r.support_x25519mlkem768 = Some(true);
+        }
+    }
+}
+
 pub fn compile_runtime_yaml(
     routes: &[RouteRecord],
     rules: &[TrafficRuleDto],
@@ -1345,6 +1369,7 @@ pub fn compile_runtime_yaml(
                 if pair.len() >= 2 {
                     let mut members = Vec::new();
                     for mut p in pair {
+                        default_reality_mlkem(&mut p);
                         if seen_names.insert(p.name.clone()) {
                             members.push(p.name.clone());
                             proxy_irs.push(p);
@@ -1390,6 +1415,7 @@ pub fn compile_runtime_yaml(
         }
 
         if let Ok(mut ir) = serde_json::from_str::<ProxyNodeIR>(&rec.proxy_ir_json) {
+            default_reality_mlkem(&mut ir);
             if !seen_names.insert(ir.name.clone()) {
                 ir.name = format!("{} ({})", ir.name, rec.route.id);
                 seen_names.insert(ir.name.clone());
@@ -1822,6 +1848,37 @@ proxies:
         assert_eq!(p1.name, "Tokyo-Edge-01__primary");
         assert_eq!(p2.name, "Tokyo-Edge-01__cf_tunnel");
         assert_eq!(p2.network.as_deref(), Some("ws"));
+    }
+
+    #[test]
+    fn reality_nodes_default_mlkem_true_and_keep_explicit_false() {
+        let uri = "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?security=reality&pbk=PUBKEY&sid=01ab&sni=www.microsoft.com&type=tcp#Reality-A";
+        let routes = parse_subscription_payload("sub-r", "R", uri).unwrap();
+        let compile = |routes: &[RouteRecord]| {
+            compile_runtime_yaml(
+                routes,
+                &[],
+                RoutingMode::SmartSplit,
+                None,
+                false,
+                false,
+                17899,
+                11055,
+                "127.0.0.1:19090",
+                None,
+            )
+            .unwrap()
+            .yaml
+        };
+        assert!(compile(&routes).contains("support-x25519mlkem768: true"));
+
+        let mut explicit = routes.clone();
+        let mut ir: ProxyNodeIR = serde_json::from_str(&explicit[0].proxy_ir_json).unwrap();
+        ir.reality_opts.as_mut().unwrap().support_x25519mlkem768 = Some(false);
+        explicit[0].proxy_ir_json = serde_json::to_string(&ir).unwrap();
+        let yaml = compile(&explicit);
+        assert!(yaml.contains("support-x25519mlkem768: false"));
+        assert!(!yaml.contains("support-x25519mlkem768: true"));
     }
 
     #[test]

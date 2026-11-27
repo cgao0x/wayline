@@ -122,6 +122,7 @@ export interface NetworkSnapshot {
   routing_mode: RoutingMode;
   active_route_id: string | null;
   tun_enabled: boolean;
+  system_proxy_enabled: boolean;
   auto_failover: boolean;
   routes: RouteNode[];
   subscriptions: SubscriptionInfo[];

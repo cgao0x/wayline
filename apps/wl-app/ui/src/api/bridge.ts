@@ -469,6 +469,7 @@ interface SimState {
   routing_mode: RoutingMode;
   active_route_id: string | null;
   tun_enabled: boolean;
+  system_proxy_enabled: boolean;
   auto_failover: boolean;
   routes: RouteNode[];
   subscriptions: SubscriptionInfo[];
@@ -506,6 +507,7 @@ function createInitialSimState(): SimState {
     routing_mode: 'smart_split',
     active_route_id: 'r-tokyo-res',
     tun_enabled: true,
+    system_proxy_enabled: false,
     auto_failover: true,
     routes: [
       {
@@ -948,6 +950,7 @@ function buildNetworkSnapshot(): NetworkSnapshot {
     routing_mode: sim.routing_mode,
     active_route_id: sim.active_route_id,
     tun_enabled: sim.tun_enabled,
+    system_proxy_enabled: sim.system_proxy_enabled,
     auto_failover: sim.auto_failover,
     routes: sim.routes,
     subscriptions: sim.subscriptions,
@@ -1497,11 +1500,34 @@ export async function net_get_snapshot(): Promise<NetworkSnapshot> {
   return buildNetworkSnapshot();
 }
 
+export async function net_set_system_proxy(enabled: boolean): Promise<NetworkSnapshot> {
+  if (isTauriRuntime()) {
+    return invokeTauri<NetworkSnapshot>('net_set_system_proxy', { enabled });
+  }
+  sim.system_proxy_enabled = enabled;
+  if (enabled) sim.connected = true;
+  else if (!sim.tun_enabled) sim.connected = false;
+  return buildNetworkSnapshot();
+}
+
+export async function net_set_tun_enabled(enabled: boolean): Promise<NetworkSnapshot> {
+  if (isTauriRuntime()) {
+    return invokeTauri<NetworkSnapshot>('net_set_tun_enabled', { enabled });
+  }
+  sim.tun_enabled = enabled;
+  sim.settings.tun_mode = enabled;
+  if (enabled) sim.connected = true;
+  else if (!sim.system_proxy_enabled) sim.connected = false;
+  return buildNetworkSnapshot();
+}
+
 export async function net_set_connected(connected: boolean): Promise<NetworkSnapshot> {
   if (isTauriRuntime()) {
     return invokeTauri<NetworkSnapshot>('net_set_connected', { connected });
   }
   sim.connected = connected;
+  if (connected && !sim.tun_enabled) sim.system_proxy_enabled = true;
+  if (!connected) sim.system_proxy_enabled = false;
   if (connected && !sim.active_route_id && sim.routes.length > 0) {
     sim.active_route_id = sim.routes[0].id;
     sim.settings.active_route_id = sim.active_route_id;
@@ -3160,6 +3186,7 @@ export async function sys_enable_tun_with_elevation(): Promise<TunElevationResul
   }
   sim.settings.tun_mode = true;
   sim.tun_enabled = true;
+  sim.system_proxy_enabled = false;
   return {
     status: 'enabled',
     tun_status: await sys_get_tun_status(),
@@ -3171,6 +3198,8 @@ export const bridge = {
   isTauriRuntime,
   net_get_snapshot,
   net_set_connected,
+  net_set_system_proxy,
+  net_set_tun_enabled,
   net_select_route,
   net_set_routing_mode,
   net_benchmark_routes,

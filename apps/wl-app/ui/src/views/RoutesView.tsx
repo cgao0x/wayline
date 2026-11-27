@@ -58,7 +58,7 @@ export const RoutesView: React.FC = () => {
   const routes = network?.routes ?? [];
   const connected = network?.connected ?? false;
   const tunActive = connected && Boolean(network?.tun_enabled);
-  const systemProxyActive = connected && !tunActive;
+  const systemProxyActive = connected && Boolean(network?.system_proxy_enabled);
   const controlsDisabled = proxySwitching || tunElevating;
   const routingMode = network?.routing_mode ?? 'smart_split';
   const activeRoute =

@@ -30,11 +30,51 @@ pub async fn net_set_connected(
     connected: bool,
 ) -> AppResult<NetworkSnapshot> {
     if connected {
+        if !state.db.get_settings()?.tun_mode {
+            state.system_proxy_active.store(true, Ordering::SeqCst);
+        }
         state.connect_active_mihomo().await?;
     } else {
         state.stop_local_mihomo().await;
     }
 
+    let snap = state.build_network_snapshot()?;
+    state
+        .event_bus
+        .publish(BusEvent::NetworkSnapshotChanged(snap.clone()));
+    Ok(snap)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn net_set_system_proxy(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<NetworkSnapshot> {
+    state.set_system_proxy_enabled(enabled).await?;
+    let snap = state.build_network_snapshot()?;
+    state
+        .event_bus
+        .publish(BusEvent::NetworkSnapshotChanged(snap.clone()));
+    Ok(snap)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn net_set_tun_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<NetworkSnapshot> {
+    if enabled {
+        let status = state.probe_tun_privilege_status().await;
+        if !status.ready {
+            return Err(AppError::ValidationError {
+                field: "tun_mode".to_string(),
+                reason: "TUN 权限或守护进程尚未就绪，请先在设置中完成授权".to_string(),
+            });
+        }
+    }
+    state.set_tun_enabled(enabled).await?;
     let snap = state.build_network_snapshot()?;
     state
         .event_bus
