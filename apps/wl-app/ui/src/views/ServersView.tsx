@@ -87,7 +87,9 @@ export const ServersView: React.FC = () => {
     (selectedServer.disk_used_gb / Math.max(1, selectedServer.disk_total_gb)) * 100
   );
   const isRefreshing = refreshingServerId === selectedServer.id;
-  const activeTerminals = servers.filter((s) => mountedTerminalIds.includes(s.id));
+  const activeTerminals = mountedTerminalIds
+    .map((id) => servers.find((s) => s.id === id))
+    .filter((s): s is (typeof servers)[number] => s !== undefined);
 
   return (
     <div

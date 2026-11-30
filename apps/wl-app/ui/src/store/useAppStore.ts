@@ -143,6 +143,29 @@ function mergeSettingsPreservingMeta(
   };
 }
 
+function upsertServer(
+  servers: ServerOverview[],
+  next: ServerOverview
+): ServerOverview[] {
+  const seen = new Set<string>();
+  const out: ServerOverview[] = [];
+  let replaced = false;
+  for (const srv of servers) {
+    if (seen.has(srv.id)) continue;
+    seen.add(srv.id);
+    if (srv.id === next.id) {
+      out.push(next);
+      replaced = true;
+    } else {
+      out.push(srv);
+    }
+  }
+  if (!replaced) {
+    out.push(next);
+  }
+  return out;
+}
+
 function buildAiErrorMessage(
   sessionId: string,
   reason: string,
@@ -759,14 +782,9 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }),
       listen<ServerOverview>('ssh:server-updated', (event) => {
         const updated = event.payload;
-        set((s) => {
-          const exists = s.servers.some((srv) => srv.id === updated.id);
-          return {
-            servers: exists
-              ? s.servers.map((srv) => (srv.id === updated.id ? updated : srv))
-              : [...s.servers, updated],
-          };
-        });
+        set((s) => ({
+          servers: upsertServer(s.servers, updated),
+        }));
       }),
       listen<AppSettingsDto>('sys:settings-changed', (event) => {
         const next = event.payload;
@@ -1086,7 +1104,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     try {
       const srv = await bridge.ssh_add_server(params);
       set((s) => ({
-        servers: [...s.servers, srv],
+        servers: upsertServer(s.servers, srv),
         selectedServerId: srv.id,
       }));
       get().pushToast(`已纳管主机 ${srv.name} (${srv.host})`, 'ok');
@@ -1101,7 +1119,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
     try {
       const updated = await bridge.ssh_update_server(params);
       set((s) => ({
-        servers: s.servers.map((srv) => (srv.id === updated.id ? updated : srv)),
+        servers: upsertServer(s.servers, updated),
       }));
       void get().loadNetwork();
       get().pushToast(`已更新主机 ${updated.name}`, 'ok');
@@ -1128,7 +1146,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const updated = await bridge.ssh_refresh_telemetry(serverId);
       set((s) => ({
         refreshingServerId: null,
-        servers: s.servers.map((srv) => (srv.id === serverId ? updated : srv)),
+        servers: upsertServer(s.servers, updated),
       }));
       get().pushToast(`已刷新 ${updated.name} 实时遥测`, 'ok');
     } catch (err) {
@@ -1178,7 +1196,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       const updated = await bridge.ssh_reload_service(serverId, serviceName);
       set((s) => ({
         reloadingServiceKey: null,
-        servers: s.servers.map((srv) => (srv.id === serverId ? updated : srv)),
+        servers: upsertServer(s.servers, updated),
       }));
       get().pushToast(`已完成 ${updated.name} (${serviceName}) 安全重载`, 'ok');
     } catch (err) {
