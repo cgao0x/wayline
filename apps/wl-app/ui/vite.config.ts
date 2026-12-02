@@ -15,7 +15,7 @@ function readAppVersion(): string {
       // Fallback to next metadata file
     }
   }
-  return '0.1.1';
+  return '0.1.2';
 }
 
 export default defineConfig({

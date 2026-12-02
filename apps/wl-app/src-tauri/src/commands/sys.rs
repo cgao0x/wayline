@@ -16,10 +16,27 @@ use wl_sync::{EncryptedEnvelope, SyncManager};
 
 use crate::state::AppState;
 
+pub fn hydrate_ai_providers(state: &AppState, settings: &mut AppSettingsDto) {
+    if let Ok(mut list) = state.db.list_ai_providers() {
+        for p in &mut list {
+            let key_id = format!("profile:{}", p.id);
+            p.has_api_key = state
+                .secrets
+                .get_secret(SecretKind::AiKey, &key_id)
+                .ok()
+                .flatten()
+                .is_some();
+        }
+        settings.ai_providers = list;
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn sys_get_settings(state: State<'_, AppState>) -> AppResult<AppSettingsDto> {
-    state.db.get_settings()
+    let mut settings = state.db.get_settings()?;
+    hydrate_ai_providers(&state, &mut settings);
+    Ok(settings)
 }
 
 #[tauri::command]
@@ -84,7 +101,8 @@ pub async fn sys_update_settings(
     let need_mihomo_reload = (patch.tun_mode.is_some() && patch.tun_mode != Some(prev.tun_mode))
         || (patch.auto_failover.is_some() && patch.auto_failover != Some(prev.auto_failover));
 
-    let updated = state.db.update_settings(patch)?;
+    let mut updated = state.db.update_settings(patch)?;
+    hydrate_ai_providers(&state, &mut updated);
 
     if let Some(keepalive) = keepalive_patch {
         state.heartbeat_ctrl.set_keepalive_on_exit(keepalive);

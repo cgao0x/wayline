@@ -171,3 +171,13 @@ CREATE TABLE IF NOT EXISTS sync_tombstones (
     deleted_at          INTEGER NOT NULL,
     PRIMARY KEY (entity_type, entity_id)
 );
+
+-- 12. 自定义 AI 模型供应商配置表（API Key 仅保存在系统密钥环）
+CREATE TABLE IF NOT EXISTS ai_providers (
+    id                  TEXT PRIMARY KEY,
+    name                TEXT NOT NULL,
+    protocol            TEXT NOT NULL,
+    base_url            TEXT NOT NULL,
+    model               TEXT NOT NULL,
+    updated_at          INTEGER NOT NULL
+);

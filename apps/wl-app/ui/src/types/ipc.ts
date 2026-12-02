@@ -438,12 +438,39 @@ export interface SyncStatusDto {
   cipher?: string;
 }
 
+export type AiProtocol =
+  | 'open_ai_chat'
+  | 'open_ai_responses'
+  | 'claude'
+  | 'gemini'
+  | 'ollama';
+
+export interface AiProviderProfile {
+  id: string;
+  name: string;
+  protocol: AiProtocol;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  updated_at: number;
+}
+
+export interface UpsertAiProviderInput {
+  id?: string | null;
+  name: string;
+  protocol: AiProtocol;
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+}
+
 export interface AppSettingsDto {
   theme: ThemePreference;
   language?: LanguagePreference;
   routing_mode: RoutingMode;
   active_route_id: string | null;
   ai_model: string;
+  ai_providers?: AiProviderProfile[];
   require_approval: boolean;
   readonly_auto: boolean;
   tun_mode: boolean;

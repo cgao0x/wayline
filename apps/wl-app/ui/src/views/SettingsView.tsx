@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import * as Select from '@radix-ui/react-select';
 import * as Switch from '@radix-ui/react-switch';
 import {
@@ -7,14 +8,15 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  KeyRound,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
-import { AVAILABLE_MODELS, bridge, isTauriRuntime } from '@/api/bridge';
+import { bridge, isTauriRuntime } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
 import { detectSystemLocale, useI18n } from '@/i18n';
 import { InfoHint } from '@/components/InfoHint';
@@ -22,6 +24,8 @@ import { shortcutLabel } from '@/components/Icons';
 import {
   AppErrorException,
   formatAppError,
+  type AiProtocol,
+  type AiProviderProfile,
   type ApprovalDecision,
   type DaemonStatusDto,
   type LanguagePreference,
@@ -31,64 +35,53 @@ import {
 } from '@/types/ipc';
 import '@/styles/views.css';
 
-const PROVIDER_META_STORAGE_KEY = 'wayline:ai_provider_meta_v1';
-
-type ProviderId = 'gemini' | 'claude' | 'openai' | 'ollama';
-
-interface ProviderMeta {
-  baseUrl?: string;
-  modelId?: string;
-}
-
-const DEFAULT_PROVIDER_HINTS: Record<
-  ProviderId,
+const PROTOCOL_OPTIONS: Array<{
+  id: AiProtocol;
+  label: string;
+  shortLabel: string;
+  placeholderUrl: string;
+  placeholderModel: string;
+}> = [
   {
-    label: string;
-    baseUrlKey: string;
-    modelKey: string;
-    defaultBaseUrl: string;
-    defaultModel: string;
-    baseUrlSub: string;
-    modelSub: string;
-  }
-> = {
-  gemini: {
-    label: 'Gemini',
-    baseUrlKey: 'gemini_base_url',
-    modelKey: 'gemini_model',
-    defaultBaseUrl: 'https://generativelanguage.googleapis.com',
-    defaultModel: 'gemini-2.5-pro',
-    baseUrlSub: '可填写官方地址或中转代理地址',
-    modelSub: '默认 gemini-2.5-pro，可改为 gemini-2.5-flash 等',
+    id: 'open_ai_chat',
+    label: 'OpenAI Chat (/v1/chat/completions)',
+    shortLabel: 'OpenAI Chat',
+    placeholderUrl: 'https://api.openai.com/v1',
+    placeholderModel: 'gpt-4o',
   },
-  claude: {
-    label: 'Claude',
-    baseUrlKey: 'claude_base_url',
-    modelKey: 'claude_model',
-    defaultBaseUrl: 'https://api.anthropic.com',
-    defaultModel: 'claude-3-7-sonnet-latest',
-    baseUrlSub: '可填写 Anthropic 官方或兼容中转地址',
-    modelSub: '默认 claude-3-7-sonnet-latest，可改为 claude-sonnet-4-0 等',
+  {
+    id: 'open_ai_responses',
+    label: 'OpenAI Responses (/v1/responses)',
+    shortLabel: 'Responses',
+    placeholderUrl: 'https://api.openai.com/v1',
+    placeholderModel: 'gpt-4.1',
   },
-  openai: {
-    label: 'OpenAI 兼容',
-    baseUrlKey: 'openai_base_url',
-    modelKey: 'openai_model',
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o',
-    baseUrlSub: '支持 OpenAI、DeepSeek、OneAPI / NewAPI 等兼容端点',
-    modelSub: '默认 gpt-4o，可改为 deepseek-chat、gpt-4.1 等',
+  {
+    id: 'claude',
+    label: 'Claude (/v1/messages)',
+    shortLabel: 'Claude',
+    placeholderUrl: 'https://api.anthropic.com/v1',
+    placeholderModel: 'claude-3-7-sonnet-latest',
   },
-  ollama: {
-    label: 'Ollama',
-    baseUrlKey: 'ollama_url',
-    modelKey: 'ollama_model',
-    defaultBaseUrl: 'http://127.0.0.1:11434',
-    defaultModel: 'qwen2.5:14b',
-    baseUrlSub: '默认 http://127.0.0.1:11434',
-    modelSub: '默认 qwen2.5:14b，可填写已拉取的任意本地模型',
+  {
+    id: 'gemini',
+    label: 'Gemini (:streamGenerateContent)',
+    shortLabel: 'Gemini',
+    placeholderUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    placeholderModel: 'gemini-2.5-pro',
   },
-};
+  {
+    id: 'ollama',
+    label: 'Ollama (/api/chat)',
+    shortLabel: 'Ollama',
+    placeholderUrl: 'http://127.0.0.1:11434',
+    placeholderModel: 'qwen2.5:14b',
+  },
+];
+
+function protocolShortLabel(protocol: AiProtocol): string {
+  return PROTOCOL_OPTIONS.find((p) => p.id === protocol)?.shortLabel ?? protocol;
+}
 
 function formatPlatformName(platform: string): string {
   const norm = platform.trim().toLowerCase();
@@ -107,25 +100,6 @@ function formatPlatformName(platform: string): string {
       return 'iOS';
     default:
       return platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Device';
-  }
-}
-
-function loadProviderMetaMap(): Partial<Record<ProviderId, ProviderMeta>> {
-  if (typeof localStorage === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(PROVIDER_META_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Partial<Record<ProviderId, ProviderMeta>>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveProviderMetaMap(next: Partial<Record<ProviderId, ProviderMeta>>): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(PROVIDER_META_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota errors
   }
 }
 
@@ -169,14 +143,6 @@ function decisionLabel(d: ApprovalDecision): string {
     case 'aborted':
       return '熔断中止';
   }
-}
-
-function resolveProviderKeyringId(aiModel: string): ProviderId {
-  const lc = aiModel.toLowerCase();
-  if (lc.includes('claude')) return 'claude';
-  if (lc.includes('gpt') || lc.includes('openai')) return 'openai';
-  if (lc.includes('ollama') || lc.includes('本地')) return 'ollama';
-  return 'gemini';
 }
 
 const THEME_OPTIONS: Array<{
@@ -226,34 +192,33 @@ export const SettingsView: React.FC = () => {
   const tunManualCommand = useAppStore((s) => s.tunManualCommand);
   const loadTunStatus = useAppStore((s) => s.loadTunStatus);
   const toggleTunMode = useAppStore((s) => s.toggleTunMode);
-  const saveSecret = useAppStore((s) => s.saveSecret);
+  const upsertAiProvider = useAppStore((s) => s.upsertAiProvider);
+  const deleteAiProvider = useAppStore((s) => s.deleteAiProvider);
   const loadAuditLogs = useAppStore((s) => s.loadAuditLogs);
   const resetDemo = useAppStore((s) => s.resetDemo);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const isTauri = isTauriRuntime();
-  const [providerMeta, setProviderMeta] = useState<Partial<Record<ProviderId, ProviderMeta>>>(
-    () => loadProviderMetaMap()
-  );
-
   const subscriptions = network?.subscriptions ?? [];
   const devices = settings?.sync_status?.devices ?? [];
-  const aiModel = settings?.ai_model ?? AVAILABLE_MODELS[0];
-  const providerKeyId = resolveProviderKeyringId(aiModel);
-  const providerHint = DEFAULT_PROVIDER_HINTS[providerKeyId];
+  const aiProviders = settings?.ai_providers ?? [];
+  const aiModel = settings?.ai_model ?? (aiProviders[0] ? `profile:${aiProviders[0].id}` : '');
 
-  const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const [endpointDraft, setEndpointDraft] = useState(
-    () => providerMeta[providerKeyId]?.baseUrl ?? ''
-  );
-  const [customModelDraft, setCustomModelDraft] = useState(
-    () => providerMeta[providerKeyId]?.modelId ?? ''
-  );
+  const [providerFormOpen, setProviderFormOpen] = useState(false);
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
+  const [formProtocol, setFormProtocol] = useState<AiProtocol>('open_ai_chat');
+  const [formName, setFormName] = useState('');
+  const [formBaseUrl, setFormBaseUrl] = useState('');
+  const [formModel, setFormModel] = useState('');
+  const [formApiKey, setFormApiKey] = useState('');
+  const [savingProvider, setSavingProvider] = useState(false);
+  const [confirmDeleteProviderId, setConfirmDeleteProviderId] = useState<string | null>(null);
+
   const [syncEndpointDraft, setSyncEndpointDraft] = useState(
     () => settings?.sync_endpoint ?? ''
   );
-  const [savingSecret, setSavingSecret] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
+  const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
   const [connProbeResult, setConnProbeResult] = useState<{
     ok: boolean;
     text: string;
@@ -281,12 +246,6 @@ export const SettingsView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    setEndpointDraft(providerMeta[providerKeyId]?.baseUrl ?? '');
-    setCustomModelDraft(providerMeta[providerKeyId]?.modelId ?? '');
-    setConnProbeResult(null);
-  }, [providerKeyId, providerMeta]);
-
-  useEffect(() => {
     setSyncEndpointDraft(settings?.sync_endpoint ?? '');
   }, [settings?.sync_endpoint]);
 
@@ -294,80 +253,78 @@ export const SettingsView: React.FC = () => {
     void loadTunStatus();
   }, [loadTunStatus]);
 
-  const hasModelKey = Boolean(
-    settings?.configured_secrets?.[`ai_key:${providerKeyId}`]
-  );
-  const savedBaseUrlEcho = providerMeta[providerKeyId]?.baseUrl ?? '';
-  const savedModelEcho = providerMeta[providerKeyId]?.modelId ?? '';
-  const hasSavedBaseUrl = Boolean(
-    savedBaseUrlEcho || settings?.configured_secrets?.[`ai_key:${providerHint.baseUrlKey}`]
-  );
-  const hasSavedModel = Boolean(
-    savedModelEcho || settings?.configured_secrets?.[`ai_key:${providerHint.modelKey}`]
-  );
+  const activeProtocolMeta =
+    PROTOCOL_OPTIONS.find((p) => p.id === formProtocol) ?? PROTOCOL_OPTIONS[0];
 
-  const handleSaveApiKey = async (e: React.FormEvent) => {
+  const openAddProviderForm = () => {
+    setEditingProviderId(null);
+    setFormProtocol('open_ai_chat');
+    setFormName('');
+    setFormBaseUrl('');
+    setFormModel('');
+    setFormApiKey('');
+    setConnProbeResult(null);
+    setProviderFormOpen(true);
+  };
+
+  const openEditProviderForm = (prof: AiProviderProfile) => {
+    setEditingProviderId(prof.id);
+    setFormProtocol(prof.protocol);
+    setFormName(prof.name);
+    setFormBaseUrl(prof.base_url);
+    setFormModel(prof.model);
+    setFormApiKey('');
+    setConnProbeResult(null);
+    setProviderFormOpen(true);
+  };
+
+  const handleSaveProvider = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKeyDraft.trim() || savingSecret || providerKeyId === 'ollama') return;
-    setSavingSecret(true);
+    if (savingProvider) return;
+    setSavingProvider(true);
     try {
-      await saveSecret('ai_key', providerKeyId, apiKeyDraft.trim());
-      setApiKeyDraft('');
+      await upsertAiProvider({
+        id: editingProviderId,
+        name: formName.trim(),
+        protocol: formProtocol,
+        base_url: formBaseUrl.trim(),
+        model: formModel.trim(),
+        api_key: formApiKey.trim() || null,
+      });
+      setProviderFormOpen(false);
+      setEditingProviderId(null);
+      setFormApiKey('');
     } catch {
       // toast handled by store
     } finally {
-      setSavingSecret(false);
+      setSavingProvider(false);
     }
   };
 
-  const handleSaveProviderField = async (
-    field: 'baseUrl' | 'modelId',
-    keyId: string,
-    rawVal: string
-  ) => {
-    const val = rawVal.trim();
-    if (!val || savingSecret) return;
-    setSavingSecret(true);
-    try {
-      await saveSecret('ai_key', keyId, val);
-      const nextMap: Partial<Record<ProviderId, ProviderMeta>> = {
-        ...providerMeta,
-        [providerKeyId]: {
-          ...(providerMeta[providerKeyId] ?? {}),
-          [field]: val,
-        },
-      };
-      setProviderMeta(nextMap);
-      saveProviderMetaMap(nextMap);
-    } catch {
-      // toast handled by store
-    } finally {
-      setSavingSecret(false);
-    }
-  };
-
-  const handleTestProviderConnection = async () => {
+  const handleTestProvider = async (target?: AiProviderProfile) => {
     if (testingConn) return;
     setTestingConn(true);
+    setTestingProviderId(target?.id ?? '__form__');
     setConnProbeResult(null);
-    const targetBase =
-      endpointDraft.trim() || savedBaseUrlEcho || undefined;
-    const targetModel =
-      customModelDraft.trim() || savedModelEcho || undefined;
-    const targetKey = apiKeyDraft.trim() || undefined;
 
     try {
-      const msg = await bridge.ai_test_provider(
-        providerKeyId,
-        targetBase,
-        targetModel,
-        targetKey
-      );
+      const msg = target
+        ? await bridge.ai_test_provider(
+            target.id,
+            target.base_url,
+            target.model,
+            null,
+            target.protocol
+          )
+        : await bridge.ai_test_provider(
+            editingProviderId ?? formProtocol,
+            formBaseUrl.trim() || null,
+            formModel.trim() || null,
+            formApiKey.trim() || null,
+            formProtocol
+          );
       setConnProbeResult({ ok: true, text: msg });
-      pushToast(
-        providerKeyId === 'ollama' ? 'Ollama 探测成功' : 'AI 端点连通性与鉴权校验通过',
-        'ok'
-      );
+      pushToast('AI 端点连通性与鉴权校验通过', 'ok');
     } catch (err) {
       const msg =
         err instanceof AppErrorException
@@ -379,6 +336,7 @@ export const SettingsView: React.FC = () => {
       pushToast(msg, 'warn');
     } finally {
       setTestingConn(false);
+      setTestingProviderId(null);
     }
   };
 
@@ -740,22 +698,17 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             className="btn btn-ghost btn-compact"
-            disabled={testingConn}
-            onClick={() => void handleTestProviderConnection()}
+            onClick={openAddProviderForm}
           >
-            <Activity size={12} aria-hidden="true" />
-            <span>
-              {testingConn
-                ? t('settings.testing')
-                : providerKeyId === 'ollama'
-                  ? t('settings.probeOllama')
-                  : t('settings.testConn')}
+            <span className="icon-slot">
+              <Plus size={12} aria-hidden="true" />
             </span>
+            <span>添加供应商</span>
           </button>
         </div>
 
         <div className="settings-card">
-          {connProbeResult && (
+          {connProbeResult && !providerFormOpen && (
             <div
               className={`conn-probe-banner ${connProbeResult.ok ? 'ok' : 'warn'}`}
             >
@@ -767,175 +720,147 @@ export const SettingsView: React.FC = () => {
             <div>
               <div className="setting-title">
                 <span>{t('settings.defaultModel')}</span>
-                <InfoHint text={t('settings.defaultModelSub')} />
+                <InfoHint text="选择右侧 AI 助手与巡检默认使用的自定义供应商及模型" />
               </div>
             </div>
-            <Select.Root
-              value={aiModel}
-              onValueChange={(val) => {
-                void updateSettings({ ai_model: val }).then((ok) => {
-                  if (ok) pushToast(`AI 模型已切换至 ${val}`, 'ok');
-                });
-              }}
-            >
-              <Select.Trigger
-                className="radix-select-trigger"
-                aria-label="默认推理模型"
+            {aiProviders.length > 0 ? (
+              <Select.Root
+                value={
+                  aiProviders.some((p) => `profile:${p.id}` === aiModel)
+                    ? aiModel
+                    : `profile:${aiProviders[0].id}`
+                }
+                onValueChange={(val) => {
+                  const chosen = aiProviders.find((p) => `profile:${p.id}` === val);
+                  void updateSettings({ ai_model: val }).then((ok) => {
+                    if (ok && chosen) {
+                      pushToast(`默认模型已切换至 ${chosen.name} (${chosen.model})`, 'ok');
+                    }
+                  });
+                }}
               >
-                <Select.Value />
-                <Select.Icon>
-                  <ChevronDown size={12} aria-hidden="true" />
-                </Select.Icon>
-              </Select.Trigger>
-              <Select.Portal>
-                <Select.Content
-                  className="radix-select-content"
-                  position="popper"
-                  sideOffset={4}
+                <Select.Trigger
+                  className="radix-select-trigger"
+                  aria-label="默认推理模型"
                 >
-                  <Select.Viewport className="radix-select-viewport">
-                    {AVAILABLE_MODELS.map((m) => (
-                      <Select.Item key={m} value={m} className="radix-select-item">
-                        <Select.ItemText>{m}</Select.ItemText>
-                        <Select.ItemIndicator className="radix-select-item-indicator">
-                          <Check size={12} aria-hidden="true" />
-                        </Select.ItemIndicator>
-                      </Select.Item>
-                    ))}
-                  </Select.Viewport>
-                </Select.Content>
-              </Select.Portal>
-            </Select.Root>
+                  <Select.Value />
+                  <Select.Icon>
+                    <ChevronDown size={12} aria-hidden="true" />
+                  </Select.Icon>
+                </Select.Trigger>
+                <Select.Portal>
+                  <Select.Content
+                    className="radix-select-content"
+                    position="popper"
+                    sideOffset={4}
+                  >
+                    <Select.Viewport className="radix-select-viewport">
+                      {aiProviders.map((p) => (
+                        <Select.Item
+                          key={p.id}
+                          value={`profile:${p.id}`}
+                          className="radix-select-item"
+                        >
+                          <Select.ItemText>
+                            {p.name} · {p.model}
+                          </Select.ItemText>
+                          <Select.ItemIndicator className="radix-select-item-indicator">
+                            <Check size={12} aria-hidden="true" />
+                          </Select.ItemIndicator>
+                        </Select.Item>
+                      ))}
+                    </Select.Viewport>
+                  </Select.Content>
+                </Select.Portal>
+              </Select.Root>
+            ) : (
+              <span className="setting-sub">尚未添加，点击右上角添加供应商</span>
+            )}
           </div>
 
-          {providerKeyId !== 'ollama' && (
-            <div className="setting-row">
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="setting-title">
-                  <span>{providerHint.label} API Key</span>
-                  <InfoHint text={`OS Keyring (ai_key:${providerKeyId})`} />
-                  {hasModelKey && (
-                    <span className="audit-badge ok">
-                      {t('settings.keyringConfigured')}
+          {aiProviders.map((p) => {
+            const isSelected = aiModel === `profile:${p.id}`;
+            const isTestingRow = testingConn && testingProviderId === p.id;
+            const missingKey = !p.has_api_key && p.protocol !== 'ollama';
+            return (
+              <div key={p.id} className="setting-row ai-provider-row">
+                <div className="ai-provider-info">
+                  <div className="ai-provider-head">
+                    <span
+                      className={`status-dot ${isSelected ? 'dot-ok' : 'dot-muted'}`}
+                    />
+                    <span className="ai-provider-name">{p.name}</span>
+                    <span className="ai-provider-proto mono">
+                      {protocolShortLabel(p.protocol)}
                     </span>
+                    {missingKey && (
+                      <span className="ai-provider-key-warn">缺密钥</span>
+                    )}
+                  </div>
+                  <div className="setting-sub mono ai-provider-meta">
+                    {p.model} · {p.base_url}
+                    {p.has_api_key ? ' · 已配密钥' : ''}
+                  </div>
+                </div>
+
+                <div className="ai-provider-actions">
+                  <button
+                    type="button"
+                    className="table-action-btn"
+                    disabled={testingConn}
+                    onClick={() => void handleTestProvider(p)}
+                  >
+                    <span className={`icon-slot${isTestingRow ? ' spin' : ''}`}>
+                      <Activity size={11} aria-hidden="true" />
+                    </span>
+                    <span>{isTestingRow ? '测试中' : '测试'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="table-action-btn ai-provider-icon-btn"
+                    title={`编辑 ${p.name}`}
+                    aria-label={`编辑 ${p.name}`}
+                    onClick={() => openEditProviderForm(p)}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                  </button>
+                  {confirmDeleteProviderId === p.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="table-action-btn"
+                        style={{ color: 'var(--err)', borderColor: 'var(--err)' }}
+                        onClick={() => {
+                          setConfirmDeleteProviderId(null);
+                          void deleteAiProvider(p.id);
+                        }}
+                      >
+                        删除
+                      </button>
+                      <button
+                        type="button"
+                        className="table-action-btn"
+                        onClick={() => setConfirmDeleteProviderId(null)}
+                      >
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="table-action-btn ai-provider-icon-btn"
+                      title={`删除 ${p.name}`}
+                      aria-label={`删除 ${p.name}`}
+                      style={{ color: 'var(--err)' }}
+                      onClick={() => setConfirmDeleteProviderId(p.id)}
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                    </button>
                   )}
                 </div>
               </div>
-              <form className="secret-input-row" onSubmit={handleSaveApiKey}>
-                <input
-                  type="password"
-                  className="secret-input"
-                  placeholder={hasModelKey ? '••••••••' : 'sk-… / AIza…'}
-                  aria-label={`${providerHint.label} API Key`}
-                  value={apiKeyDraft}
-                  onChange={(e) => setApiKeyDraft(e.target.value)}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-                <button
-                  type="submit"
-                  className="btn btn-ghost btn-compact"
-                  disabled={!apiKeyDraft.trim() || savingSecret}
-                >
-                  <KeyRound size={12} aria-hidden="true" />
-                  <span>{savingSecret ? t('settings.writing') : t('settings.writeSecret')}</span>
-                </button>
-              </form>
-            </div>
-          )}
-
-          <div className="setting-row">
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div className="setting-title">
-                <span>{providerHint.label} Base URL</span>
-                <InfoHint text={providerHint.baseUrlSub} />
-                {hasSavedBaseUrl && (
-                  <span className="audit-badge ok">
-                    {t('settings.customized')}
-                  </span>
-                )}
-              </div>
-              {savedBaseUrlEcho && (
-                <div className="setting-sub mono">{savedBaseUrlEcho}</div>
-              )}
-            </div>
-            <form
-              className="secret-input-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSaveProviderField(
-                  'baseUrl',
-                  providerHint.baseUrlKey,
-                  endpointDraft
-                );
-              }}
-            >
-              <input
-                type="text"
-                inputMode="url"
-                className="secret-input"
-                placeholder={providerHint.defaultBaseUrl}
-                aria-label={`${providerHint.label} Base URL`}
-                value={endpointDraft}
-                onChange={(e) => setEndpointDraft(e.target.value)}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button
-                type="submit"
-                className="btn btn-ghost btn-compact"
-                disabled={!endpointDraft.trim() || savingSecret}
-              >
-                <span>{t('settings.save')}</span>
-              </button>
-            </form>
-          </div>
-
-          <div className="setting-row">
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div className="setting-title">
-                <span>{providerHint.label} Model ID</span>
-                <InfoHint text={providerHint.modelSub} />
-                {hasSavedModel && (
-                  <span className="audit-badge ok">
-                    {t('settings.customized')}
-                  </span>
-                )}
-              </div>
-              {savedModelEcho && (
-                <div className="setting-sub mono">{savedModelEcho}</div>
-              )}
-            </div>
-            <form
-              className="secret-input-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSaveProviderField(
-                  'modelId',
-                  providerHint.modelKey,
-                  customModelDraft
-                );
-              }}
-            >
-              <input
-                type="text"
-                className="secret-input"
-                placeholder={providerHint.defaultModel}
-                aria-label={`${providerHint.label} Model ID`}
-                value={customModelDraft}
-                onChange={(e) => setCustomModelDraft(e.target.value)}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <button
-                type="submit"
-                className="btn btn-ghost btn-compact"
-                disabled={!customModelDraft.trim() || savingSecret}
-              >
-                <span>{t('settings.save')}</span>
-              </button>
-            </form>
-          </div>
+            );
+          })}
 
           <div className="setting-row">
             <div>
@@ -976,6 +901,194 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Add / Edit AI Provider Modal */}
+      <Dialog.Root
+        open={providerFormOpen}
+        onOpenChange={(open) => {
+          setProviderFormOpen(open);
+          if (!open) {
+            setEditingProviderId(null);
+            setFormApiKey('');
+            setConnProbeResult(null);
+          }
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="radix-dialog-overlay" />
+          <Dialog.Content
+            className="radix-dialog-content ai-provider-modal"
+            aria-describedby={undefined}
+          >
+            <div className="modal-head">
+              <Dialog.Title className="modal-title">
+                {editingProviderId ? '编辑 AI 供应商' : '添加 AI 供应商'}
+              </Dialog.Title>
+              <Dialog.Close asChild>
+                <button
+                  className="icon-close-btn"
+                  type="button"
+                  aria-label="关闭弹窗"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+
+            <form onSubmit={handleSaveProvider}>
+              <div className="modal-body">
+                {connProbeResult && (
+                  <div
+                    className={`conn-probe-banner ${connProbeResult.ok ? 'ok' : 'warn'}`}
+                  >
+                    {connProbeResult.text}
+                  </div>
+                )}
+
+                <div>
+                  <span className="field-label">协议规则</span>
+                  <div
+                    className="ai-proto-seg"
+                    role="radiogroup"
+                    aria-label="协议规则"
+                  >
+                    {PROTOCOL_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={formProtocol === opt.id}
+                        className={`ai-proto-seg-btn${
+                          formProtocol === opt.id ? ' active' : ''
+                        }`}
+                        onClick={() => setFormProtocol(opt.id)}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="field-label" htmlFor="aiProviderNameInput">
+                    站点名称
+                  </label>
+                  <input
+                    id="aiProviderNameInput"
+                    type="text"
+                    className="field-input"
+                    placeholder="如 Gemini Antigravity / 本地 Ollama"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="field-label" htmlFor="aiProviderUrlInput">
+                    站点或端点 URL
+                  </label>
+                  <input
+                    id="aiProviderUrlInput"
+                    type="text"
+                    inputMode="url"
+                    className="field-input mono"
+                    placeholder={activeProtocolMeta.placeholderUrl}
+                    value={formBaseUrl}
+                    onChange={(e) => setFormBaseUrl(e.target.value)}
+                    spellCheck={false}
+                    autoComplete="off"
+                    required
+                  />
+                </div>
+
+                <div className="ai-modal-row">
+                  <div>
+                    <label className="field-label" htmlFor="aiProviderModelInput">
+                      模型 ID
+                    </label>
+                    <input
+                      id="aiProviderModelInput"
+                      type="text"
+                      className="field-input mono"
+                      placeholder={activeProtocolMeta.placeholderModel}
+                      value={formModel}
+                      onChange={(e) => setFormModel(e.target.value)}
+                      spellCheck={false}
+                      autoComplete="off"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="aiProviderKeyInput">
+                      API Key{formProtocol === 'ollama' ? '（可选）' : ''}
+                    </label>
+                    <input
+                      id="aiProviderKeyInput"
+                      type="password"
+                      className="field-input mono"
+                      placeholder={
+                        editingProviderId
+                          ? '留空保留原密钥'
+                          : formProtocol === 'ollama'
+                            ? '可留空或填密钥'
+                            : 'sk-… / AIza…'
+                      }
+                      value={formApiKey}
+                      onChange={(e) => setFormApiKey(e.target.value)}
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-foot ai-modal-foot">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-compact"
+                  disabled={testingConn || !formBaseUrl.trim()}
+                  onClick={() => void handleTestProvider()}
+                >
+                  <span
+                    className={`icon-slot${
+                      testingConn && testingProviderId === '__form__' ? ' spin' : ''
+                    }`}
+                  >
+                    <Activity size={12} aria-hidden="true" />
+                  </span>
+                  <span>
+                    {testingConn && testingProviderId === '__form__'
+                      ? t('settings.testing')
+                      : t('settings.testConn')}
+                  </span>
+                </button>
+                <div className="ai-modal-foot-right">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setProviderFormOpen(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={
+                      savingProvider ||
+                      !formName.trim() ||
+                      !formBaseUrl.trim() ||
+                      !formModel.trim()
+                    }
+                  >
+                    {savingProvider ? t('settings.writing') : t('settings.save')}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {/* Network Kernel & Crash-Safe Watchdog */}
       <section className="settings-section">

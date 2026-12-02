@@ -65,6 +65,51 @@ fn default_telemetry_refresh_interval_secs() -> u32 {
     60
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AiProtocol {
+    OpenAiChat,
+    OpenAiResponses,
+    Claude,
+    Gemini,
+    Ollama,
+}
+
+impl AiProtocol {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::OpenAiChat => "open_ai_chat",
+            Self::OpenAiResponses => "open_ai_responses",
+            Self::Claude => "claude",
+            Self::Gemini => "gemini",
+            Self::Ollama => "ollama",
+        }
+    }
+
+    pub fn from_db_str(s: &str) -> Option<Self> {
+        match s {
+            "open_ai_chat" | "openai_chat" | "openai" => Some(Self::OpenAiChat),
+            "open_ai_responses" | "openai_responses" | "responses" => Some(Self::OpenAiResponses),
+            "claude" | "anthropic" => Some(Self::Claude),
+            "gemini" => Some(Self::Gemini),
+            "ollama" => Some(Self::Ollama),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AiProviderProfile {
+    pub id: String,
+    pub name: String,
+    pub protocol: AiProtocol,
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub has_api_key: bool,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AppSettingsDto {
     pub theme: ThemeMode,
@@ -73,6 +118,8 @@ pub struct AppSettingsDto {
     pub routing_mode: RoutingMode,
     pub active_route_id: Option<String>,
     pub ai_model: String,
+    #[serde(default)]
+    pub ai_providers: Vec<AiProviderProfile>,
     pub require_approval: bool,
     pub readonly_auto: bool,
     pub tun_mode: bool,

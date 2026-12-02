@@ -72,7 +72,7 @@ fn is_ok(ev: &DiagStepEvent) -> bool {
 async fn probe_doh(proxy_port: Option<u16>) -> DiagStepEvent {
     let start = Instant::now();
     let via = proxy_port
-        .map(|p| format!("经本地代理 127.0.0.1:{p}"))
+        .map(|p| format!("经 :{p}"))
         .unwrap_or_else(|| "本地直连".to_string());
 
     match build_diag_http_client(proxy_port, true) {
@@ -87,19 +87,17 @@ async fn probe_doh(proxy_port: Option<u16>) -> DiagStepEvent {
                 Ok(resp) if resp.status().is_success() => DiagStepEvent::DohCheck {
                     ok: true,
                     latency_ms,
-                    summary: format!(
-                        "DoH 加密解析正常（{via}，{latency_ms} ms），无明文 DNS 劫持"
-                    ),
+                    summary: format!("DoH 加密解析正常 · {via} · 无明文劫持"),
                 },
                 Ok(resp) => DiagStepEvent::DohCheck {
                     ok: false,
                     latency_ms,
-                    summary: format!("DoH 上游返回 HTTP {}（{via}）", resp.status()),
+                    summary: format!("DoH 上游返回 HTTP {} · {via}", resp.status()),
                 },
                 Err(e) => DiagStepEvent::DohCheck {
                     ok: false,
                     latency_ms,
-                    summary: format!("DoH 探测超时或失败（{via}）: {e}"),
+                    summary: format!("DoH 探测超时 · {via}: {e}"),
                 },
             }
         }
@@ -113,7 +111,7 @@ async fn probe_doh(proxy_port: Option<u16>) -> DiagStepEvent {
 
 async fn probe_tls13_alpn(proxy_port: Option<u16>) -> DiagStepEvent {
     let via = proxy_port
-        .map(|p| format!("经代理端口 :{p}"))
+        .map(|p| format!("经 :{p}"))
         .unwrap_or_else(|| "本地直连".to_string());
 
     match build_diag_http_client(proxy_port, true) {
@@ -132,13 +130,13 @@ async fn probe_tls13_alpn(proxy_port: Option<u16>) -> DiagStepEvent {
                 DiagStepEvent::Tls13Alpn {
                     ok: resp.status().is_success(),
                     negotiated,
-                    summary: format!("ALPN 握手成功（{via}，协议 {version}），证书链完整"),
+                    summary: format!("ALPN 握手成功 · {via} · 证书链完整"),
                 }
             }
             Err(e) => DiagStepEvent::Tls13Alpn {
                 ok: false,
                 negotiated: "none".to_string(),
-                summary: format!("TLS 1.3 ALPN 握手失败（{via}）: {e}"),
+                summary: format!("TLS 1.3 ALPN 握手失败 · {via}: {e}"),
             },
         },
         Err(e) => DiagStepEvent::Tls13Alpn {
@@ -151,7 +149,7 @@ async fn probe_tls13_alpn(proxy_port: Option<u16>) -> DiagStepEvent {
 
 async fn probe_exit_ip_purity(connected: bool, proxy_port: Option<u16>) -> DiagStepEvent {
     let via = proxy_port
-        .map(|p| format!("代理端口 :{p}"))
+        .map(|p| format!("经 :{p}"))
         .unwrap_or_else(|| "直连网络".to_string());
 
     match build_diag_http_client(proxy_port, true) {
@@ -185,23 +183,19 @@ async fn probe_exit_ip_purity(connected: bool, proxy_port: Option<u16>) -> DiagS
                 let risk_label = if risk_score <= 25 {
                     "低风控"
                 } else if risk_score <= 55 {
-                    "中低风控（常见云厂商/BGP 机房）"
+                    "中低风控 · 云机房"
                 } else {
                     "高风控"
                 };
                 let ok = connected && risk_score < 70;
-                let state_note = if connected {
-                    via
-                } else {
-                    "未开启代理（当前为本地直连出口）".to_string()
-                };
+                let state_note = if connected { via } else { "本地直连".to_string() };
 
                 DiagStepEvent::ExitIpPurity {
                     ok,
                     risk_score,
                     asn: asn_org.clone(),
                     summary: format!(
-                        "出口 {ip} [{country}] ({asn_org}) · {state_note} · 风险评分 {risk_score}/100（{risk_label}）"
+                        "{ip} [{country}] · {asn_org} · {state_note} · {risk_label}"
                     ),
                 }
             }
@@ -209,13 +203,13 @@ async fn probe_exit_ip_purity(connected: bool, proxy_port: Option<u16>) -> DiagS
                 ok: false,
                 risk_score: 60,
                 asn: "Unknown".to_string(),
-                summary: format!("出口 IP 纯净度查询返回 HTTP {}（{via}）", resp.status()),
+                summary: format!("出口 IP 查询返回 HTTP {} · {via}", resp.status()),
             },
             Err(e) => DiagStepEvent::ExitIpPurity {
                 ok: false,
                 risk_score: 80,
                 asn: "Unreachable".to_string(),
-                summary: format!("出口 IP 探测失败（{via}）: {e}"),
+                summary: format!("出口 IP 探测失败 · {via}: {e}"),
             },
         },
         Err(e) => DiagStepEvent::ExitIpPurity {
@@ -308,10 +302,10 @@ async fn probe_webrtc_leak(connected: bool) -> DiagStepEvent {
                 return DiagStepEvent::WebRtcLeak {
                     ok: false,
                     summary: if leaked.is_empty() {
-                        "当前未连接加密隧道，UDP/WebRTC 流量将直接走本地网络暴露真实出口".to_string()
+                        "未连接加密隧道 · UDP 经本地直连".to_string()
                     } else {
                         format!(
-                            "当前未连接加密隧道，本地 UDP 出口将暴露本机地址: {}",
+                            "未连接加密隧道 · 暴露本地地址 {}",
                             leaked.join(", ")
                         )
                     },
@@ -323,12 +317,11 @@ async fn probe_webrtc_leak(connected: bool) -> DiagStepEvent {
             DiagStepEvent::WebRtcLeak {
                 ok,
                 summary: if !ok {
-                    format!("检测到潜在本地公网接口暴露: {}", leaked.join(", "))
+                    format!("检测到公网地址暴露 · {}", leaked.join(", "))
                 } else if saw_fake_ip_route {
-                    "TUN 与 Fake-IP 接管 UDP STUN 探测，未检测到公网直连泄漏".to_string()
+                    "TUN + Fake-IP 已接管 · 未检测到公网泄漏".to_string()
                 } else {
-                    "本地代理已连接，未检测到公网 IP 直接绑定暴露（建议开启 TUN 以完整接管 UDP）"
-                        .to_string()
+                    "本地代理已连接 · 建议开启 TUN 接管 UDP".to_string()
                 },
                 leaked_ips: leaked,
             }

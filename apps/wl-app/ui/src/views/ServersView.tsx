@@ -121,13 +121,13 @@ export const ServersView: React.FC = () => {
               >
                 <Copy size={11} aria-hidden="true" />
                 <span>
-                  ssh {selectedServer.username}@{selectedServer.host}:
-                  {selectedServer.port}
+                  {selectedServer.username}@{selectedServer.host}:{selectedServer.port}
                 </span>
               </button>
               <span className="inspector-meta-load mono tabular">
-                load {selectedServer.load_1m.toFixed(2)} · up{' '}
-                {selectedServer.uptime_days}d
+                <span>load {selectedServer.load_1m.toFixed(2)}</span>
+                <span className="inspector-meta-sep" aria-hidden="true">·</span>
+                <span>up {selectedServer.uptime_days}d</span>
               </span>
             </div>
           </div>
@@ -167,7 +167,7 @@ export const ServersView: React.FC = () => {
               disabled={isRefreshing}
               onClick={() => void refreshServerTelemetry(selectedServer.id)}
             >
-              <span className={isRefreshing ? 'spin' : ''}>
+              <span className={`icon-slot${isRefreshing ? ' spin' : ''}`}>
                 <RefreshCw size={12} aria-hidden="true" />
               </span>
               <span>
@@ -387,7 +387,7 @@ export const ServersView: React.FC = () => {
                                   void reloadServerService(selectedServer.id, svc.name)
                                 }
                               >
-                                <span className={isSvcReloading ? 'spin' : ''}>
+                                <span className={`icon-slot${isSvcReloading ? ' spin' : ''}`}>
                                   <RotateCw size={11} aria-hidden="true" />
                                 </span>
                                 <span>

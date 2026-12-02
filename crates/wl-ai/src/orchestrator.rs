@@ -21,7 +21,7 @@ use wl_sync::SecretStore;
 
 use crate::ast::classify_bash_command;
 use crate::provider::{
-    build_system_prompt, stream_chat_completion_with_system, wrap_untrusted_host_output,
+    build_system_prompt, stream_chat_completion_resolved, wrap_untrusted_host_output,
 };
 
 pub const PLAN_TTL_SECS: i64 = 300;
@@ -199,7 +199,8 @@ impl AiOrchestrator {
         let system_prompt = build_system_prompt(&targets, &scope);
 
         // Stream directly from the configured real LLM provider. No offline canned fallback.
-        let full_text = stream_chat_completion_with_system(
+        let full_text = stream_chat_completion_resolved(
+            &self.db,
             &self.secrets,
             model_id,
             &system_prompt,
@@ -931,7 +932,8 @@ impl AiOrchestrator {
         let analysis_msg_id = format!("a-{}", Uuid::new_v4());
         let mut analysis_text = String::new();
 
-        let stream_res = stream_chat_completion_with_system(
+        let stream_res = stream_chat_completion_resolved(
+            &self.db,
             &self.secrets,
             &stored.model_used,
             &system_prompt,

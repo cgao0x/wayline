@@ -292,7 +292,18 @@ export const AiSidecar: React.FC = () => {
   }, [aiAttachedTerminalCtx]);
 
   const requireApproval = settings?.require_approval ?? true;
-  const aiModel = settings?.ai_model ?? AVAILABLE_MODELS[0];
+  const aiProviders = settings?.ai_providers ?? [];
+  const providerSelectOptions =
+    aiProviders.length > 0
+      ? aiProviders.map((p) => ({
+          value: `profile:${p.id}`,
+          label: `${p.name} · ${p.model}`,
+        }))
+      : AVAILABLE_MODELS.map((m) => ({ value: m, label: m }));
+  const rawAiModel = settings?.ai_model ?? providerSelectOptions[0]?.value ?? AVAILABLE_MODELS[0];
+  const aiModel = providerSelectOptions.some((o) => o.value === rawAiModel)
+    ? rawAiModel
+    : (providerSelectOptions[0]?.value ?? rawAiModel);
 
   useEffect(() => {
     if (streamRef.current) {
@@ -323,8 +334,10 @@ export const AiSidecar: React.FC = () => {
   };
 
   const handleModelChange = (model: string) => {
+    const label =
+      providerSelectOptions.find((o) => o.value === model)?.label ?? model;
     void updateSettings({ ai_model: model });
-    pushToast(`AI 模型已切换至 ${model}`, 'ok', 'ai');
+    pushToast(`AI 模型已切换至 ${label}`, 'ok', 'ai');
   };
 
   const handleSend = () => {
@@ -941,13 +954,13 @@ export const AiSidecar: React.FC = () => {
               <Select.Portal>
                 <Select.Content className="radix-select-content" position="popper" sideOffset={4}>
                   <Select.Viewport className="radix-select-viewport">
-                    {AVAILABLE_MODELS.map((model) => (
+                    {providerSelectOptions.map((opt) => (
                       <Select.Item
-                        key={model}
-                        value={model}
+                        key={opt.value}
+                        value={opt.value}
                         className="radix-select-item"
                       >
-                        <Select.ItemText>{model}</Select.ItemText>
+                        <Select.ItemText>{opt.label}</Select.ItemText>
                         <Select.ItemIndicator className="radix-select-item-indicator">
                           <Check size={12} />
                         </Select.ItemIndicator>

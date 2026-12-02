@@ -58,6 +58,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         commands::ai::ai_cancel_plan,
         commands::ai::ai_abort_running_plan,
         commands::ai::ai_deploy_dual_path_node,
+        commands::ai::ai_upsert_provider,
+        commands::ai::ai_delete_provider,
         commands::ai::ai_test_provider,
         commands::sys::sys_get_settings,
         commands::sys::sys_list_configured_secrets,
@@ -196,7 +198,12 @@ pub fn run() {
                         BusEvent::ServerUpdated(srv) => {
                             let _ = app_handle.emit("ssh:server-updated", srv);
                         }
-                        BusEvent::SettingsChanged(settings) => {
+                        BusEvent::SettingsChanged(mut settings) => {
+                            if settings.ai_providers.is_empty() {
+                                if let Some(state) = app_handle.try_state::<AppState>() {
+                                    commands::sys::hydrate_ai_providers(&state, &mut settings);
+                                }
+                            }
                             let _ = app_handle.emit("sys:settings-changed", settings);
                         }
                         BusEvent::DaemonCoreExited {

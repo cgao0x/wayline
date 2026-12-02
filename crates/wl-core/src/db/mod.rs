@@ -7,12 +7,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AiExecutionPlanDto, AiMessageDto, AiSessionDto, AppSettingsDto, ApprovalDecision, AuditLogDto,
-    HostScope, KnownHostEntry, LanguageMode, ManagedServiceStatus, NewAuditLog, PlanStatus,
-    RouteNode, RouteRecord, RouteSource, RoutingMode, RuleKind, ServerCredentialMeta,
-    ServerOverview, ServerRecord, SettingsPatch, SshAuthMethod, SubscriptionInfo,
-    SubscriptionRecord, SyncDeviceDto, SyncTombstone, ThemeMode, TrafficPolicy, TrafficRuleDto,
-    ALLOWED_TELEMETRY_REFRESH_INTERVALS_SECS,
+    AiExecutionPlanDto, AiMessageDto, AiProtocol, AiProviderProfile, AiSessionDto, AppSettingsDto,
+    ApprovalDecision, AuditLogDto, HostScope, KnownHostEntry, LanguageMode, ManagedServiceStatus,
+    NewAuditLog, PlanStatus, RouteNode, RouteRecord, RouteSource, RoutingMode, RuleKind,
+    ServerCredentialMeta, ServerOverview, ServerRecord, SettingsPatch, SshAuthMethod,
+    SubscriptionInfo, SubscriptionRecord, SyncDeviceDto, SyncTombstone, ThemeMode, TrafficPolicy,
+    TrafficRuleDto, ALLOWED_TELEMETRY_REFRESH_INTERVALS_SECS,
 };
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
@@ -306,6 +306,7 @@ impl Database {
                         .unwrap_or(RoutingMode::SmartSplit),
                     active_route_id: row.get(3)?,
                     ai_model: row.get(4)?,
+                    ai_providers: Vec::new(),
                     require_approval: row.get::<_, i64>(5)? != 0,
                     readonly_auto: row.get::<_, i64>(6)? != 0,
                     tun_mode: row.get::<_, i64>(7)? != 0,
@@ -1768,6 +1769,85 @@ impl Database {
                 deleted_at = MAX(sync_tombstones.deleted_at, excluded.deleted_at)",
             params![entity_type, entity_id, deleted_at],
         )?;
+        Ok(())
+    }
+
+    pub fn list_ai_providers(&self) -> AppResult<Vec<AiProviderProfile>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, protocol, base_url, model, updated_at
+             FROM ai_providers
+             ORDER BY updated_at DESC, name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let proto_str: String = row.get(2)?;
+            Ok(AiProviderProfile {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                protocol: AiProtocol::from_db_str(&proto_str).unwrap_or(AiProtocol::OpenAiChat),
+                base_url: row.get(3)?,
+                model: row.get(4)?,
+                has_api_key: false,
+                updated_at: row.get(5)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn get_ai_provider(&self, id: &str) -> AppResult<Option<AiProviderProfile>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT id, name, protocol, base_url, model, updated_at
+             FROM ai_providers WHERE id = ?1",
+            params![id],
+            |row| {
+                let proto_str: String = row.get(2)?;
+                Ok(AiProviderProfile {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    protocol: AiProtocol::from_db_str(&proto_str).unwrap_or(AiProtocol::OpenAiChat),
+                    base_url: row.get(3)?,
+                    model: row.get(4)?,
+                    has_api_key: false,
+                    updated_at: row.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(AppError::from)
+    }
+
+    pub fn upsert_ai_provider(&self, profile: &AiProviderProfile) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO ai_providers (id, name, protocol, base_url, model, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                protocol = excluded.protocol,
+                base_url = excluded.base_url,
+                model = excluded.model,
+                updated_at = excluded.updated_at",
+            params![
+                profile.id,
+                profile.name,
+                profile.protocol.as_db_str(),
+                profile.base_url,
+                profile.model,
+                profile.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_ai_provider(&self, id: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute("DELETE FROM ai_providers WHERE id = ?1", params![id])?;
+        if affected == 0 {
+            return Err(AppError::NotFound {
+                resource: format!("ai_provider:{id}"),
+            });
+        }
         Ok(())
     }
 }

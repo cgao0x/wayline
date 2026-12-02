@@ -226,7 +226,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             disabled={headerMeta.disabled}
             onClick={headerMeta.onAction}
           >
-            <span className={headerMeta.spin ? 'spin' : ''}>
+            <span className={`icon-slot${headerMeta.spin ? ' spin' : ''}`}>
               <PrimaryIcon size={13} aria-hidden="true" />
             </span>
             <span>{headerMeta.btnLabel}</span>

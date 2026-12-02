@@ -380,6 +380,7 @@ export interface AppStoreState {
   benchRunning: boolean;
   benchProgress: { done: number; total: number } | null;
   benchTimedOutIds: Record<string, boolean>;
+  benchPendingIds: Record<string, boolean>;
   proxySwitching: boolean;
 
   // Servers & SSH
@@ -517,6 +518,10 @@ export interface AppStoreState {
     id: string,
     plaintextSecret: string
   ) => Promise<string>;
+  upsertAiProvider: (
+    input: import('@/types/ipc').UpsertAiProviderInput
+  ) => Promise<import('@/types/ipc').AiProviderProfile>;
+  deleteAiProvider: (id: string) => Promise<void>;
   triggerSync: () => Promise<SyncStatusDto>;
   loadAuditLogs: (limit?: number, offset?: number) => Promise<void>;
   resetDemo: () => Promise<void>;
@@ -546,6 +551,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
   benchRunning: false,
   benchProgress: null,
   benchTimedOutIds: {},
+  benchPendingIds: {},
   proxySwitching: false,
 
   servers: [],
@@ -969,10 +975,16 @@ export const useAppStore = create<AppStoreState>((set, get) => {
           delete nextTimedOut[id];
         }
       }
+      const targetIds = routeIds ?? (s.network?.routes.map((r) => r.id) ?? []);
+      const nextPending: Record<string, boolean> = {};
+      for (const id of targetIds) {
+        nextPending[id] = true;
+      }
       return {
         benchRunning: true,
-        benchProgress: { done: 0, total: 0 },
+        benchProgress: { done: 0, total: targetIds.length },
         benchTimedOutIds: nextTimedOut,
+        benchPendingIds: nextPending,
       };
     });
     let totalCount = 0;
@@ -994,15 +1006,19 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             } else {
               delete nextTimedOut[evt.data.route_id];
             }
+            const nextPending = { ...s.benchPendingIds };
+            delete nextPending[evt.data.route_id];
             if (!s.network) {
               return {
                 benchProgress: { done: evt.data.done, total: evt.data.total },
                 benchTimedOutIds: nextTimedOut,
+                benchPendingIds: nextPending,
               };
             }
             return {
               benchProgress: { done: evt.data.done, total: evt.data.total },
               benchTimedOutIds: nextTimedOut,
+              benchPendingIds: nextPending,
               network: {
                 ...s.network,
                 routes: s.network.routes.map((r) =>
@@ -1014,7 +1030,7 @@ export const useAppStore = create<AppStoreState>((set, get) => {
             };
           });
         } else if (evt.event === 'finished') {
-          set({ benchRunning: false, benchProgress: null });
+          set({ benchRunning: false, benchProgress: null, benchPendingIds: {} });
           if (totalCount === 0) {
             get().pushToast('没有可供测速的节点', 'info');
           } else if (reachableCount > 0) {
@@ -1031,8 +1047,12 @@ export const useAppStore = create<AppStoreState>((set, get) => {
         }
       });
     } catch (err) {
-      set({ benchRunning: false, benchProgress: null });
+      set({ benchRunning: false, benchProgress: null, benchPendingIds: {} });
       get().pushToast(extractErrorMessage(err), 'err');
+    } finally {
+      if (get().benchRunning) {
+        set({ benchRunning: false, benchProgress: null, benchPendingIds: {} });
+      }
     }
   },
 
@@ -1753,6 +1773,29 @@ export const useAppStore = create<AppStoreState>((set, get) => {
       }));
       get().pushToast(`凭证已加密写入系统钥匙串 (${refId})`, 'ok');
       return refId;
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'err');
+      throw err;
+    }
+  },
+
+  upsertAiProvider: async (input) => {
+    try {
+      const saved = await bridge.ai_upsert_provider(input);
+      await get().loadSettings();
+      get().pushToast(`已保存 AI 供应商「${saved.name}」`, 'ok');
+      return saved;
+    } catch (err) {
+      get().pushToast(extractErrorMessage(err), 'err');
+      throw err;
+    }
+  },
+
+  deleteAiProvider: async (id) => {
+    try {
+      await bridge.ai_delete_provider(id);
+      await get().loadSettings();
+      get().pushToast('已删除 AI 供应商配置', 'info');
     } catch (err) {
       get().pushToast(extractErrorMessage(err), 'err');
       throw err;

@@ -39,6 +39,7 @@ export const RoutesView: React.FC = () => {
   const benchRunning = useAppStore((s) => s.benchRunning);
   const benchProgress = useAppStore((s) => s.benchProgress);
   const benchTimedOutIds = useAppStore((s) => s.benchTimedOutIds);
+  const benchPendingIds = useAppStore((s) => s.benchPendingIds);
   const tunElevating = useAppStore((s) => s.tunElevating);
   const proxySwitching = useAppStore((s) => s.proxySwitching);
 
@@ -251,7 +252,7 @@ export const RoutesView: React.FC = () => {
             disabled={benchRunning || routes.length === 0}
             onClick={() => void benchmarkRoutes(null)}
           >
-            <span className={benchRunning ? 'spin' : ''}>
+            <span className={`icon-slot${benchRunning ? ' spin' : ''}`}>
               <RefreshCw size={13} aria-hidden="true" />
             </span>
             <span className="tabular">
@@ -323,6 +324,7 @@ export const RoutesView: React.FC = () => {
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const r = filteredRoutes[virtualRow.index];
               const isCur = connected && network?.active_route_id === r.id;
+              const isPending = benchRunning && Boolean(benchPendingIds[r.id]);
               const lat = r.latency_ms;
               const isTimeout = lat === null && Boolean(benchTimedOutIds[r.id]);
               const dotClass =
@@ -375,12 +377,21 @@ export const RoutesView: React.FC = () => {
                   <div>{r.scene}</div>
 
                   <div>
-                    <span className="latency-cell">
-                      <SignalBars latency={lat} timedOut={isTimeout} />
-                      <span className={`tabular${isTimeout ? ' latency-timeout' : ''}`}>
-                        {lat !== null ? `${lat} ms` : isTimeout ? 'Timeout' : '--'}
+                    {isPending ? (
+                      <span className="latency-cell latency-pending">
+                        <span className="spin">
+                          <RefreshCw size={12} aria-hidden="true" />
+                        </span>
+                        <span>{t('routes.benchmarking')}</span>
                       </span>
-                    </span>
+                    ) : (
+                      <span className="latency-cell">
+                        <SignalBars latency={lat} timedOut={isTimeout} />
+                        <span className={`tabular${isTimeout ? ' latency-timeout' : ''}`}>
+                          {lat !== null ? `${lat} ms` : isTimeout ? 'Timeout' : '--'}
+                        </span>
+                      </span>
+                    )}
                   </div>
 
                   <div>

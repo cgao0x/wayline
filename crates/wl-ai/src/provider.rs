@@ -2,8 +2,8 @@ use futures_util::StreamExt;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::json;
 
-use wl_core::models::{HostScope, SecretKind, ServerOverview};
-use wl_core::{AppError, AppResult};
+use wl_core::models::{AiProtocol, HostScope, SecretKind, ServerOverview};
+use wl_core::{AppError, AppResult, Database};
 use wl_ssh::pty::strip_ansi_sequences;
 use wl_sync::SecretStore;
 
@@ -25,7 +25,20 @@ pub enum LlmProvider {
     Gemini,
     Claude,
     OpenAi,
+    OpenAiResponses,
     Ollama,
+}
+
+impl From<AiProtocol> for LlmProvider {
+    fn from(proto: AiProtocol) -> Self {
+        match proto {
+            AiProtocol::OpenAiChat => Self::OpenAi,
+            AiProtocol::OpenAiResponses => Self::OpenAiResponses,
+            AiProtocol::Claude => Self::Claude,
+            AiProtocol::Gemini => Self::Gemini,
+            AiProtocol::Ollama => Self::Ollama,
+        }
+    }
 }
 
 impl LlmProvider {
@@ -33,6 +46,8 @@ impl LlmProvider {
         let lc = model_id.to_ascii_lowercase();
         if lc.contains("claude") {
             Self::Claude
+        } else if lc.contains("responses") {
+            Self::OpenAiResponses
         } else if lc.contains("gpt") || lc.contains("openai") {
             Self::OpenAi
         } else if lc.contains("ollama") || lc.contains("本地") {
@@ -46,7 +61,7 @@ impl LlmProvider {
         match self {
             Self::Gemini => "gemini",
             Self::Claude => "claude",
-            Self::OpenAi => "openai",
+            Self::OpenAi | Self::OpenAiResponses => "openai",
             Self::Ollama => "ollama",
         }
     }
@@ -56,8 +71,66 @@ impl LlmProvider {
             Self::Gemini => "Gemini",
             Self::Claude => "Claude",
             Self::OpenAi => "OpenAI",
+            Self::OpenAiResponses => "OpenAI Responses",
             Self::Ollama => "Ollama",
         }
+    }
+}
+
+pub fn resolve_openai_chat_endpoint(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else if trimmed.ends_with("/v1") || trimmed.ends_with("/api") {
+        format!("{trimmed}/chat/completions")
+    } else {
+        format!("{trimmed}/v1/chat/completions")
+    }
+}
+
+pub fn resolve_openai_responses_endpoint(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/responses") {
+        trimmed.to_string()
+    } else if trimmed.ends_with("/v1") || trimmed.ends_with("/api") {
+        format!("{trimmed}/responses")
+    } else {
+        format!("{trimmed}/v1/responses")
+    }
+}
+
+pub fn resolve_claude_endpoint(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/messages") {
+        trimmed.to_string()
+    } else if trimmed.ends_with("/v1") {
+        format!("{trimmed}/messages")
+    } else {
+        format!("{trimmed}/v1/messages")
+    }
+}
+
+pub fn resolve_ollama_chat_endpoint(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/api/chat") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/api/chat")
+    }
+}
+
+pub fn resolve_gemini_stream_endpoint(base_url: &str, model: &str, key: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.contains(":streamGenerateContent") {
+        if trimmed.contains("key=") || key.is_empty() {
+            trimmed.to_string()
+        } else if trimmed.contains('?') {
+            format!("{trimmed}&key={key}")
+        } else {
+            format!("{trimmed}?alt=sse&key={key}")
+        }
+    } else {
+        format!("{trimmed}/models/{model}:streamGenerateContent?alt=sse&key={key}")
     }
 }
 
@@ -223,6 +296,69 @@ where
     .await
 }
 
+/// Resolve a `model_id` against saved custom `ai_providers` profiles (`profile:<id>`,
+/// exact ID, or exact name) before falling back to built-in provider labels.
+pub async fn stream_chat_completion_resolved<F>(
+    db: &Database,
+    secrets: &SecretStore,
+    model_id: &str,
+    system_prompt: &str,
+    history: &[(String, String)],
+    user_prompt: &str,
+    attached_terminal_ctx: Option<&str>,
+    on_delta: F,
+) -> AppResult<String>
+where
+    F: FnMut(String) + Send,
+{
+    let profile_id = model_id.strip_prefix("profile:").unwrap_or(model_id);
+    let profile_opt = match db.get_ai_provider(profile_id)? {
+        Some(p) => Some(p),
+        None => db
+            .list_ai_providers()?
+            .into_iter()
+            .find(|p| p.name == model_id),
+    };
+
+    if let Some(profile) = profile_opt {
+        let secret_key = format!("profile:{}", profile.id);
+        let api_key_opt = secrets.get_secret(SecretKind::AiKey, &secret_key)?;
+        if profile.protocol != AiProtocol::Ollama && api_key_opt.is_none() {
+            return Err(AppError::AiProviderError {
+                provider: profile.name.clone(),
+                message: format!(
+                    "供应商「{}」尚未配置 API Key，请前往「设置」编辑并填入密钥后再试",
+                    profile.name
+                ),
+            });
+        }
+        return stream_chat_completion_with_config(
+            profile.protocol.into(),
+            &profile.base_url,
+            &profile.model,
+            api_key_opt.as_ref().map(|z| z.as_str()),
+            &profile.name,
+            system_prompt,
+            history,
+            user_prompt,
+            attached_terminal_ctx,
+            on_delta,
+        )
+        .await;
+    }
+
+    stream_chat_completion_with_system(
+        secrets,
+        model_id,
+        system_prompt,
+        history,
+        user_prompt,
+        attached_terminal_ctx,
+        on_delta,
+    )
+    .await
+}
+
 /// Stream text deltas from the selected AI provider using an explicit `system_prompt`
 /// and recent `(role, content)` conversation history turns, using byte-buffered SSE line decoding.
 pub async fn stream_chat_completion_with_system<F>(
@@ -232,26 +368,13 @@ pub async fn stream_chat_completion_with_system<F>(
     history: &[(String, String)],
     user_prompt: &str,
     attached_terminal_ctx: Option<&str>,
-    mut on_delta: F,
+    on_delta: F,
 ) -> AppResult<String>
 where
     F: FnMut(String) + Send,
 {
     let provider = LlmProvider::from_model_label(model_id);
-    let full_user_msg = match attached_terminal_ctx {
-        Some(ctx) if !ctx.trim().is_empty() => {
-            format!("{user_prompt}\n\n{}", wrap_untrusted_host_output(ctx))
-        }
-        _ => user_prompt.to_string(),
-    };
-
-    let turns = normalize_chat_history(history, &full_user_msg);
-
-    let api_key_opt = if provider == LlmProvider::Ollama {
-        None
-    } else {
-        secrets.get_secret(SecretKind::AiKey, provider.keyring_id())?
-    };
+    let api_key_opt = secrets.get_secret(SecretKind::AiKey, provider.keyring_id())?;
 
     // If no API key is configured in Keyring for cloud models, return an explicit error
     // so callers surface a real configuration prompt rather than fake data.
@@ -265,27 +388,87 @@ where
         });
     }
 
+    let (base_url, resolved_model) = match provider {
+        LlmProvider::Gemini => (
+            read_optional_secret(secrets, "gemini_base_url")?
+                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_string()),
+            read_optional_secret(secrets, "gemini_model")?
+                .unwrap_or_else(|| "gemini-2.5-pro".to_string()),
+        ),
+        LlmProvider::Claude => (
+            read_optional_secret(secrets, "claude_base_url")?
+                .unwrap_or_else(|| "https://api.anthropic.com/v1".to_string()),
+            read_optional_secret(secrets, "claude_model")?
+                .unwrap_or_else(|| "claude-3-7-sonnet-latest".to_string()),
+        ),
+        LlmProvider::OpenAi | LlmProvider::OpenAiResponses => (
+            read_optional_secret(secrets, "openai_base_url")?
+                .unwrap_or_else(|| "https://api.openai.com/v1".to_string()),
+            read_optional_secret(secrets, "openai_model")?
+                .unwrap_or_else(|| "gpt-4o".to_string()),
+        ),
+        LlmProvider::Ollama => (
+            read_optional_secret(secrets, "ollama_url")?
+                .or_else(|| std::env::var("WAYLINE_OLLAMA_URL").ok())
+                .unwrap_or_else(|| "http://127.0.0.1:11434".to_string()),
+            read_optional_secret(secrets, "ollama_model")?
+                .unwrap_or_else(|| "qwen2.5:14b".to_string()),
+        ),
+    };
+
+    stream_chat_completion_with_config(
+        provider,
+        &base_url,
+        &resolved_model,
+        api_key_opt.as_ref().map(|z| z.as_str()),
+        provider.display_name(),
+        system_prompt,
+        history,
+        user_prompt,
+        attached_terminal_ctx,
+        on_delta,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_chat_completion_with_config<F>(
+    provider: LlmProvider,
+    base_url: &str,
+    model_name: &str,
+    api_key: Option<&str>,
+    provider_label: &str,
+    system_prompt: &str,
+    history: &[(String, String)],
+    user_prompt: &str,
+    attached_terminal_ctx: Option<&str>,
+    mut on_delta: F,
+) -> AppResult<String>
+where
+    F: FnMut(String) + Send,
+{
+    let full_user_msg = match attached_terminal_ctx {
+        Some(ctx) if !ctx.trim().is_empty() => {
+            format!("{user_prompt}\n\n{}", wrap_untrusted_host_output(ctx))
+        }
+        _ => user_prompt.to_string(),
+    };
+
+    let turns = normalize_chat_history(history, &full_user_msg);
+    let key = api_key.unwrap_or("").trim();
+
     let client = reqwest::Client::builder()
         .use_rustls_tls()
         .timeout(std::time::Duration::from_secs(90))
         .build()
         .map_err(|e| AppError::AiProviderError {
-            provider: provider.display_name().to_string(),
+            provider: provider_label.to_string(),
             message: format!("HTTP client build failed: {e}"),
         })?;
 
     let req_builder = match provider {
         LlmProvider::Gemini => {
-            let key = api_key_opt.as_ref().map(|z| z.as_str()).unwrap_or("");
-            let base_url = read_optional_secret(secrets, "gemini_base_url")?
-                .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_string());
-            let gemini_model = read_optional_secret(secrets, "gemini_model")?
-                .unwrap_or_else(|| "gemini-2.5-pro".to_string());
-            let url = format!(
-                "{}/models/{}:streamGenerateContent?alt=sse&key={key}",
-                base_url.trim_end_matches('/'),
-                gemini_model
-            );
+            let url = resolve_gemini_stream_endpoint(base_url, model_name, key);
             let contents: Vec<serde_json::Value> = turns
                 .iter()
                 .map(|(role, content)| {
@@ -302,17 +485,7 @@ where
             }))
         }
         LlmProvider::Claude => {
-            let key = api_key_opt.as_ref().map(|z| z.as_str()).unwrap_or("");
-            let base_url = read_optional_secret(secrets, "claude_base_url")?
-                .unwrap_or_else(|| "https://api.anthropic.com/v1".to_string());
-            let claude_model = read_optional_secret(secrets, "claude_model")?
-                .unwrap_or_else(|| "claude-3-7-sonnet-latest".to_string());
-            let trimmed_base = base_url.trim_end_matches('/');
-            let endpoint = if trimmed_base.ends_with("/v1") {
-                format!("{trimmed_base}/messages")
-            } else {
-                format!("{trimmed_base}/v1/messages")
-            };
+            let endpoint = resolve_claude_endpoint(base_url);
             let messages: Vec<serde_json::Value> = turns
                 .iter()
                 .map(|(role, content)| json!({ "role": role, "content": content }))
@@ -322,7 +495,7 @@ where
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
                 .json(&json!({
-                    "model": claude_model,
+                    "model": model_name,
                     "max_tokens": 2048,
                     "stream": true,
                     "system": system_prompt,
@@ -330,42 +503,53 @@ where
                 }))
         }
         LlmProvider::OpenAi => {
-            let key = api_key_opt.as_ref().map(|z| z.as_str()).unwrap_or("");
-            let base_url = read_optional_secret(secrets, "openai_base_url")?
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
-            let openai_model = read_optional_secret(secrets, "openai_model")?
-                .unwrap_or_else(|| "gpt-4o".to_string());
-            let endpoint = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+            let endpoint = resolve_openai_chat_endpoint(base_url);
             let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
             for (role, content) in &turns {
                 messages.push(json!({ "role": role, "content": content }));
             }
-            client
-                .post(endpoint)
-                .bearer_auth(key)
-                .json(&json!({
-                    "model": openai_model,
-                    "stream": true,
-                    "messages": messages
-                }))
+            let mut rb = client.post(endpoint).json(&json!({
+                "model": model_name,
+                "stream": true,
+                "messages": messages
+            }));
+            if !key.is_empty() {
+                rb = rb.bearer_auth(key);
+            }
+            rb
+        }
+        LlmProvider::OpenAiResponses => {
+            let endpoint = resolve_openai_responses_endpoint(base_url);
+            let input: Vec<serde_json::Value> = turns
+                .iter()
+                .map(|(role, content)| json!({ "role": role, "content": content }))
+                .collect();
+            let mut rb = client.post(endpoint).json(&json!({
+                "model": model_name,
+                "stream": true,
+                "instructions": system_prompt,
+                "input": input
+            }));
+            if !key.is_empty() {
+                rb = rb.bearer_auth(key);
+            }
+            rb
         }
         LlmProvider::Ollama => {
-            let base = read_optional_secret(secrets, "ollama_url")?
-                .or_else(|| std::env::var("WAYLINE_OLLAMA_URL").ok())
-                .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
-            let ollama_model = read_optional_secret(secrets, "ollama_model")?
-                .unwrap_or_else(|| "qwen2.5:14b".to_string());
+            let endpoint = resolve_ollama_chat_endpoint(base_url);
             let mut messages = vec![json!({ "role": "system", "content": system_prompt })];
             for (role, content) in &turns {
                 messages.push(json!({ "role": role, "content": content }));
             }
-            client
-                .post(format!("{}/api/chat", base.trim_end_matches('/')))
-                .json(&json!({
-                    "model": ollama_model,
-                    "stream": true,
-                    "messages": messages
-                }))
+            let mut rb = client.post(endpoint).json(&json!({
+                "model": model_name,
+                "stream": true,
+                "messages": messages
+            }));
+            if !key.is_empty() {
+                rb = rb.bearer_auth(key);
+            }
+            rb
         }
     };
 
@@ -373,7 +557,7 @@ where
         .send()
         .await
         .map_err(|e| AppError::AiProviderError {
-            provider: provider.display_name().to_string(),
+            provider: provider_label.to_string(),
             message: format!("request failed: {e}"),
         })?;
 
@@ -381,7 +565,7 @@ where
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         return Err(AppError::AiProviderError {
-            provider: provider.display_name().to_string(),
+            provider: provider_label.to_string(),
             message: format!("HTTP {status}: {body}"),
         });
     }
@@ -393,7 +577,7 @@ where
 
     while let Some(chunk_res) = byte_stream.next().await {
         let chunk = chunk_res.map_err(|e| AppError::AiProviderError {
-            provider: provider.display_name().to_string(),
+            provider: provider_label.to_string(),
             message: format!("SSE stream interrupted: {e}"),
         })?;
         byte_buf.extend_from_slice(&chunk);
@@ -538,6 +722,17 @@ fn process_sse_line(
                     .and_then(|v| v.as_str())
             })
             .map(ToString::to_string),
+        LlmProvider::OpenAiResponses => {
+            let ev_type = val
+                .get("type")
+                .and_then(|v| v.as_str())
+                .or(current_event.as_deref());
+            if ev_type == Some("response.output_text.delta") {
+                val.get("delta").and_then(|v| v.as_str()).map(ToString::to_string)
+            } else {
+                None
+            }
+        }
         LlmProvider::Ollama => val
             .pointer("/message/content")
             .and_then(|v| v.as_str())
@@ -730,5 +925,47 @@ mod tests {
         let prompt_empty = build_system_prompt(&[empty_host], &HostScope::All);
         assert!(prompt_empty.contains("@all 多主机集群模式"));
         assert!(prompt_empty.contains("切勿假定必定有 `systemctl`"));
+    }
+
+    #[test]
+    fn resolves_full_and_base_endpoints_without_double_suffix() {
+        assert_eq!(
+            resolve_openai_chat_endpoint("http://161.153.109.103:3000/gemini-antigravity/v1/chat/completions"),
+            "http://161.153.109.103:3000/gemini-antigravity/v1/chat/completions"
+        );
+        assert_eq!(
+            resolve_openai_chat_endpoint("http://161.153.109.103:3000/gemini-antigravity/v1/"),
+            "http://161.153.109.103:3000/gemini-antigravity/v1/chat/completions"
+        );
+        assert_eq!(
+            resolve_openai_responses_endpoint("http://161.153.109.103:3000/gemini-antigravity/v1/responses"),
+            "http://161.153.109.103:3000/gemini-antigravity/v1/responses"
+        );
+        assert_eq!(
+            resolve_claude_endpoint("http://161.153.109.103:3000/gemini-antigravity/v1/messages"),
+            "http://161.153.109.103:3000/gemini-antigravity/v1/messages"
+        );
+        assert_eq!(
+            resolve_claude_endpoint("https://api.anthropic.com"),
+            "https://api.anthropic.com/v1/messages"
+        );
+    }
+
+    #[test]
+    fn parses_openai_responses_sse_delta() {
+        let mut ev = None;
+        let _ = process_sse_line(
+            LlmProvider::OpenAiResponses,
+            "event: response.output_text.delta",
+            &mut ev,
+        )
+        .unwrap();
+        let d = process_sse_line(
+            LlmProvider::OpenAiResponses,
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}",
+            &mut ev,
+        )
+        .unwrap();
+        assert_eq!(d.as_deref(), Some("你好"));
     }
 }

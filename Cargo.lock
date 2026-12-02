@@ -6201,7 +6201,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wl-ai"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "futures-util",
@@ -6223,7 +6223,7 @@ dependencies = [
 
 [[package]]
 name = "wl-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "gtk",
@@ -6249,7 +6249,7 @@ dependencies = [
 
 [[package]]
 name = "wl-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -6264,7 +6264,7 @@ dependencies = [
 
 [[package]]
 name = "wl-daemon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6275,7 +6275,7 @@ dependencies = [
 
 [[package]]
 name = "wl-ipc-proto"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -6285,7 +6285,7 @@ dependencies = [
 
 [[package]]
 name = "wl-net"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6306,7 +6306,7 @@ dependencies = [
 
 [[package]]
 name = "wl-ssh"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6329,7 +6329,7 @@ dependencies = [
 
 [[package]]
 name = "wl-sync"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "base64 0.22.1",

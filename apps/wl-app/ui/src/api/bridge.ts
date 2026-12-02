@@ -2886,15 +2886,66 @@ export async function ai_abort_running_plan(planId: string): Promise<void> {
   });
 }
 
+export async function ai_upsert_provider(
+  input: import('@/types/ipc').UpsertAiProviderInput
+): Promise<import('@/types/ipc').AiProviderProfile> {
+  if (isTauriRuntime()) {
+    return invokeTauri<import('@/types/ipc').AiProviderProfile>('ai_upsert_provider', {
+      id: input.id?.trim() ? input.id.trim() : null,
+      name: input.name.trim(),
+      protocol: input.protocol,
+      baseUrl: input.base_url.trim(),
+      model: input.model.trim(),
+      apiKey: input.api_key?.trim() ? input.api_key.trim() : null,
+    });
+  }
+
+  const now = nowSec();
+  const id = input.id?.trim() || `prov-${Math.random().toString(16).slice(2, 10)}`;
+  const list = sim.settings.ai_providers ? [...sim.settings.ai_providers] : [];
+  const existing = list.find((p) => p.id === id);
+  const profile: import('@/types/ipc').AiProviderProfile = {
+    id,
+    name: input.name.trim(),
+    protocol: input.protocol,
+    base_url: input.base_url.trim(),
+    model: input.model.trim(),
+    has_api_key: Boolean(input.api_key?.trim()) || Boolean(existing?.has_api_key),
+    updated_at: now,
+  };
+  const nextList = existing
+    ? list.map((p) => (p.id === id ? profile : p))
+    : [profile, ...list];
+  sim.settings.ai_providers = nextList;
+  if (nextList.length === 1 && !sim.settings.ai_model.startsWith('profile:')) {
+    sim.settings.ai_model = `profile:${profile.id}`;
+  }
+  return deepClone(profile);
+}
+
+export async function ai_delete_provider(id: string): Promise<void> {
+  if (isTauriRuntime()) {
+    return invokeTauri<void>('ai_delete_provider', { id });
+  }
+  const cleanId = id.replace(/^profile:/, '');
+  const nextList = (sim.settings.ai_providers ?? []).filter((p) => p.id !== cleanId);
+  sim.settings.ai_providers = nextList;
+  if (sim.settings.ai_model === `profile:${cleanId}`) {
+    sim.settings.ai_model = nextList[0] ? `profile:${nextList[0].id}` : 'Gemini 2.5 Pro';
+  }
+}
+
 export async function ai_test_provider(
   providerId: string,
   baseUrl?: string | null,
   model?: string | null,
-  apiKey?: string | null
+  apiKey?: string | null,
+  protocol?: import('@/types/ipc').AiProtocol | null
 ): Promise<string> {
   if (isTauriRuntime()) {
     return invokeTauri<string>('ai_test_provider', {
       providerId,
+      protocol: protocol ?? null,
       baseUrl: baseUrl?.trim() ? baseUrl.trim() : null,
       model: model?.trim() ? model.trim() : null,
       apiKey: apiKey?.trim() ? apiKey.trim() : null,
@@ -2905,18 +2956,24 @@ export async function ai_test_provider(
   const defaultBases: Record<string, string> = {
     gemini: 'https://generativelanguage.googleapis.com',
     claude: 'https://api.anthropic.com',
+    open_ai_chat: 'https://api.openai.com/v1',
+    open_ai_responses: 'https://api.openai.com/v1',
     openai: 'https://api.openai.com/v1',
     ollama: 'http://127.0.0.1:11434',
   };
-  const targetBase = (baseUrl?.trim() || defaultBases[providerId] || '').replace(/\/+$/, '');
+  const targetBase = (
+    baseUrl?.trim() ||
+    defaultBases[protocol ?? providerId] ||
+    ''
+  ).replace(/\/+$/, '');
   if (!/^https?:\/\/.+/i.test(targetBase)) {
     throwAppError({
       code: 'VALIDATION_ERROR',
       detail: { field: 'base_url', reason: `接口地址格式无效: ${targetBase}` },
     });
   }
-  if (providerId === 'ollama') {
-    return `Browser Preview 模拟：Ollama (${targetBase}) 连通正常 · 本地模型 ${model?.trim() || 'qwen2.5:14b'}`;
+  if ((protocol ?? providerId) === 'ollama') {
+    return `Browser Preview 模拟：Ollama (${targetBase}) 连通正常 · 模型 ${model?.trim() || 'qwen2.5:14b'}`;
   }
   const hasKey =
     Boolean(apiKey?.trim()) ||
@@ -2924,7 +2981,7 @@ export async function ai_test_provider(
   if (!hasKey) {
     throwAppError({
       code: 'KEYRING_ERROR',
-      detail: { message: `尚未配置 ${providerId} API Key，请先写入密钥到系统钥匙串后再测试。` },
+      detail: { message: `尚未配置 ${providerId} API Key，请先写入密钥后再测试。` },
     });
   }
   return `Browser Preview 模拟：${providerId} 端点 ${targetBase} 鉴权通过（模型 ${model?.trim() || 'default'}）`;
@@ -3239,6 +3296,8 @@ export const bridge = {
   ai_approve_plan,
   ai_cancel_plan,
   ai_abort_running_plan,
+  ai_upsert_provider,
+  ai_delete_provider,
   ai_test_provider,
   ai_deploy_dual_path_node,
   sys_get_settings,

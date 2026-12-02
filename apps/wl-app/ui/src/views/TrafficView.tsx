@@ -162,6 +162,101 @@ const DIAG_ITEMS: Array<{
   { step: 'web_rtc_leak', labelKey: 'traffic.diag.webrtc' },
 ];
 
+type DiagMatchedEvent = Exclude<DiagStepEvent, { step: 'completed' }>;
+
+interface DiagCardView {
+  metric: string;
+  primary: string;
+  secondary: string;
+}
+
+function formatDiagCard(
+  matched: DiagMatchedEvent | undefined,
+  isRunning: boolean,
+  isEn: boolean,
+  waitingLabel: string,
+  probingLabel: string
+): DiagCardView {
+  if (!matched) {
+    return {
+      metric: '--',
+      primary: isRunning ? probingLabel : waitingLabel,
+      secondary: isEn ? 'Ready to verify' : '等待探测结果',
+    };
+  }
+
+  const parts = matched.summary
+    .split(/\s*·\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  switch (matched.step) {
+    case 'doh_check': {
+      const viaOrDetail = parts.slice(1).join(' · ') || matched.summary;
+      return {
+        metric: matched.latency_ms > 0 ? `${matched.latency_ms} ms` : '--',
+        primary: matched.ok
+          ? isEn
+            ? 'DoH encrypted'
+            : 'DoH 加密正常'
+          : isEn
+            ? 'DoH probe failed'
+            : 'DoH 探测异常',
+        secondary: viaOrDetail,
+      };
+    }
+    case 'tls13_alpn': {
+      const protoMetric = matched.negotiated !== 'none' ? matched.negotiated : isEn ? 'Failed' : '失败';
+      const detail = parts.slice(1).join(' · ') || matched.summary;
+      return {
+        metric: protoMetric,
+        primary: matched.ok
+          ? isEn
+            ? 'ALPN verified'
+            : 'ALPN 握手成功'
+          : isEn
+            ? 'TLS handshake failed'
+            : 'TLS 握手失败',
+        secondary: detail,
+      };
+    }
+    case 'exit_ip_purity': {
+      const endpointPart = parts[0] ?? matched.asn;
+      const tailDetail =
+        parts.length > 1
+          ? parts.slice(1).join(' · ')
+          : matched.asn;
+      return {
+        metric: `${matched.risk_score}/100`,
+        primary: endpointPart,
+        secondary: tailDetail,
+      };
+    }
+    case 'web_rtc_leak': {
+      const isLeak = matched.leaked_ips.length > 0;
+      return {
+        metric: matched.ok
+          ? isEn
+            ? 'Protected'
+            : '已防护'
+          : isLeak
+            ? `${matched.leaked_ips.length} IP`
+            : isEn
+              ? 'Exposed'
+              : '未隔离',
+        primary: parts[0] ?? matched.summary,
+        secondary:
+          parts.slice(1).join(' · ') ||
+          (matched.ok
+            ? isEn
+              ? 'No public IP leak'
+              : '未检测到公网泄漏'
+            : matched.summary),
+      };
+    }
+  }
+}
+
 export const TrafficView: React.FC = () => {
   const network = useAppStore((s) => s.network);
   const trafficFrame = useAppStore((s) => s.trafficFrame);
@@ -185,7 +280,7 @@ export const TrafficView: React.FC = () => {
   const toggleRule = useAppStore((s) => s.toggleRule);
   const addTrafficRule = useAppStore((s) => s.addTrafficRule);
   const deleteRule = useAppStore((s) => s.deleteRule);
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const [addRuleOpen, setAddRuleOpen] = useState(false);
   const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
@@ -326,8 +421,7 @@ export const TrafficView: React.FC = () => {
         <div className="diag-strip">
           {DIAG_ITEMS.map((item, idx) => {
             const matched = diagSteps.find(
-              (s): s is Exclude<DiagStepEvent, { step: 'completed' }> =>
-                s.step === item.step
+              (s): s is DiagMatchedEvent => s.step === item.step
             );
             const isRunning =
               !matched &&
@@ -340,18 +434,28 @@ export const TrafficView: React.FC = () => {
               : isRunning
                 ? 'dot-warn pulse'
                 : 'dot-muted';
-            const valueText = matched
-              ? matched.summary
-              : isRunning
-                ? t('traffic.diag.probing')
-                : t('traffic.diag.waiting');
+            const card = formatDiagCard(
+              matched,
+              isRunning,
+              locale === 'en_us',
+              t('traffic.diag.waiting'),
+              t('traffic.diag.probing')
+            );
             return (
-              <div key={item.step}>
-                <div className="diag-item-label">{t(item.labelKey)}</div>
-                <div className="diag-item-val">
-                  <span className={`status-dot ${dotCls}`} />
-                  <span className="tabular">{valueText}</span>
+              <div
+                key={item.step}
+                className="diag-item"
+                title={matched?.summary}
+              >
+                <div className="diag-item-head">
+                  <span className="diag-item-title">
+                    <span className={`status-dot ${dotCls}`} />
+                    <span className="diag-item-label">{t(item.labelKey)}</span>
+                  </span>
+                  <span className="diag-item-metric mono tabular">{card.metric}</span>
                 </div>
+                <div className="diag-item-primary">{card.primary}</div>
+                <div className="diag-item-sub">{card.secondary}</div>
               </div>
             );
           })}
