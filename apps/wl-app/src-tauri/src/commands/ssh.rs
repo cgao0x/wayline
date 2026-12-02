@@ -333,6 +333,7 @@ pub async fn ssh_pty_open(
     server_id: String,
     cols: u16,
     rows: u16,
+    force_reconnect: Option<bool>,
     on_bytes: Channel<Vec<u8>>,
 ) -> AppResult<String> {
     state
@@ -344,6 +345,7 @@ pub async fn ssh_pty_open(
             &server_id,
             cols,
             rows,
+            force_reconnect.unwrap_or(false),
             move |chunk| {
                 let _ = on_bytes.send(chunk);
             },

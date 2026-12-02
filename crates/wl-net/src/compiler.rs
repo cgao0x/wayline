@@ -1533,7 +1533,7 @@ pub fn compile_runtime_yaml(
     tun.insert(
         "stack".into(),
         if cfg!(target_os = "linux") {
-            "mixed"
+            "gvisor"
         } else {
             "system"
         }
@@ -1545,15 +1545,24 @@ pub fn compile_runtime_yaml(
     );
     tun.insert("auto-route".into(), true.into());
     tun.insert("auto-detect-interface".into(), true.into());
-    tun.insert("strict-route".into(), true.into());
+    tun.insert("strict-route".into(), (!cfg!(target_os = "linux")).into());
+    #[cfg(target_os = "linux")]
+    tun.insert(
+        "route-exclude-address".into(),
+        serde_yaml::Value::Sequence(vec!["100.64.0.0/10".into(), "fd7a:115c:a1e0::/48".into()]),
+    );
     root.insert("tun".into(), serde_yaml::Value::Mapping(tun));
 
     // DNS configuration (Fake-IP + DoH)
     let mut dns = serde_yaml::Mapping::new();
     dns.insert("enable".into(), true.into());
+    dns.insert("ipv6".into(), true.into());
     dns.insert("listen".into(), format!("127.0.0.1:{dns_port}").into());
     dns.insert("enhanced-mode".into(), "fake-ip".into());
     dns.insert("fake-ip-range".into(), "198.18.0.1/16".into());
+    dns.insert("fake-ip-range6".into(), "2001:2::0/64".into());
+    dns.insert("use-hosts".into(), true.into());
+    dns.insert("use-system-hosts".into(), true.into());
     dns.insert(
         "fake-ip-filter".into(),
         serde_yaml::Value::Sequence(vec![
@@ -1561,6 +1570,9 @@ pub fn compile_runtime_yaml(
             "*.local".into(),
             "+.stun.*.*".into(),
             "localhost.ptlogin2.qq.com".into(),
+            "+.tailscale.com".into(),
+            "+.tailscale.io".into(),
+            "+.ts.net".into(),
         ]),
     );
     dns.insert("respect-rules".into(), false.into());
@@ -1727,6 +1739,13 @@ fn compile_rules(rules: &[TrafficRuleDto], routing_mode: RoutingMode) -> Vec<Str
         out.push("DOMAIN-SUFFIX,youtube.com,PROXY".to_string());
         out.push("DOMAIN-SUFFIX,disneyplus.com,PROXY".to_string());
     }
+
+    // Always bypass Tailscale CGNAT/ULA and control-plane domains so TUN never loops Tailscale traffic.
+    out.push("IP-CIDR,100.64.0.0/10,DIRECT,no-resolve".to_string());
+    out.push("IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve".to_string());
+    out.push("DOMAIN-SUFFIX,ts.net,DIRECT".to_string());
+    out.push("DOMAIN-SUFFIX,tailscale.com,DIRECT".to_string());
+    out.push("DOMAIN-SUFFIX,tailscale.io,DIRECT".to_string());
 
     let ru2_rule = rules.iter().find(|r| r.id == "ru2");
     let ru2_enabled = ru2_rule.map(|r| r.enabled).unwrap_or(true);
@@ -2109,6 +2128,49 @@ Idx     Met         MTU          State                Name
         assert_eq!(
             parse_external_tun_from_windows_netsh(with_wayline_tun),
             None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_tun_disables_strict_route_and_excludes_tailscale() {
+        let routes = parse_subscription_payload(
+            "sub-tun",
+            "Auto",
+            "vless://11111111-1111-1111-1111-111111111111@203.0.113.1:443?security=reality&pbk=PUBKEY&sid=01ab&sni=www.microsoft.com#Test-Node",
+        )
+        .unwrap();
+        let compiled = compile_runtime_yaml(
+            &routes,
+            &[],
+            RoutingMode::SmartSplit,
+            Some(&routes[0].route.id),
+            true,
+            false,
+            17898,
+            11054,
+            "/tmp/test-tun.sock",
+            Some("secret"),
+        )
+        .unwrap();
+        let doc: serde_yaml::Value = serde_yaml::from_str(&compiled.yaml).unwrap();
+        let tun = doc.get("tun").and_then(|v| v.as_mapping()).unwrap();
+        assert_eq!(tun.get("enable").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(tun.get("stack").and_then(|v| v.as_str()), Some("gvisor"));
+        assert_eq!(tun.get("strict-route").and_then(|v| v.as_bool()), Some(false));
+        let excludes: Vec<&str> = tun
+            .get("route-exclude-address")
+            .and_then(|v| v.as_sequence())
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(excludes.contains(&"100.64.0.0/10"));
+        let dns = doc.get("dns").and_then(|v| v.as_mapping()).unwrap();
+        assert_eq!(dns.get("ipv6").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            dns.get("fake-ip-range6").and_then(|v| v.as_str()),
+            Some("2001:2::0/64")
         );
     }
 }

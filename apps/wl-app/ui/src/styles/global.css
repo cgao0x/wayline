@@ -948,6 +948,10 @@ select.field-input option {
   background: var(--ok);
   color: var(--ok);
 }
+.dot-info {
+  background: var(--info);
+  color: var(--info);
+}
 .dot-warn {
   background: var(--warn);
   color: var(--warn);

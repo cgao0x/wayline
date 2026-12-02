@@ -213,7 +213,7 @@ impl AppState {
             connected: self.connected.load(Ordering::SeqCst),
             routing_mode: settings.routing_mode,
             active_route_id: settings.active_route_id,
-            tun_enabled: settings.tun_mode,
+            tun_enabled: self.tun_active.load(Ordering::SeqCst),
             system_proxy_enabled: self.system_proxy_active.load(Ordering::SeqCst),
             auto_failover: settings.auto_failover,
             routes,
@@ -415,8 +415,40 @@ impl AppState {
         }
     }
 
+    pub fn ensure_no_external_tun_conflict(&self) -> AppResult<()> {
+        if let Some(ext_tun) = detect_external_tun_interface() {
+            return Err(AppError::KernelError {
+                message: format!(
+                    "检测到外部虚拟网卡 {ext_tun}（如 Clash Verge）正在运行，请先关闭外部 TUN 后再开启 Wayline TUN"
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    async fn wait_for_linux_tun_iface(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let iface_path = Path::new("/sys/class/net/wl-tun0");
+            for _ in 0..16 {
+                if iface_path.exists() {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            false
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
+    }
+
     /// Toggle TUN independently of the system proxy. `tun_mode` in the DB is the switch.
     pub async fn set_tun_enabled(&self, enabled: bool) -> AppResult<()> {
+        if enabled {
+            self.ensure_no_external_tun_conflict()?;
+        }
         let prev = self.db.get_settings()?;
         if prev.tun_mode != enabled {
             let updated = self.db.update_settings(SettingsPatch {
@@ -499,6 +531,22 @@ impl AppState {
         let dns_port = probe_available_dns_port(mixed_port);
 
         if settings.tun_mode {
+            if let Some(ext_tun) = detect_external_tun_interface() {
+                tracing::warn!(
+                    external_tun = %ext_tun,
+                    "检测到外部 TUN 网卡正在运行，跳过 Wayline TUN 启动并回退到系统代理模式"
+                );
+                self.system_proxy_active.store(true, Ordering::SeqCst);
+                let updated = self.db.update_settings(SettingsPatch {
+                    tun_mode: Some(false),
+                    ..Default::default()
+                })?;
+                self.event_bus.publish(BusEvent::SettingsChanged(updated.clone()));
+                settings = updated;
+            }
+        }
+
+        if settings.tun_mode {
             let daemon_controller_addr = wl_net::default_mihomo_controller_addr();
             let compiled_tun = compile_runtime_yaml(
                 &routes,
@@ -525,10 +573,14 @@ impl AppState {
                     .await
                 {
                     Ok(client) => {
-                        self.tun_active.store(true, Ordering::SeqCst);
-                        self.sync_selector_target(&client, &settings, &routes, &rules)
-                            .await;
-                        return Ok(());
+                        if self.wait_for_linux_tun_iface().await {
+                            self.tun_active.store(true, Ordering::SeqCst);
+                            self.sync_selector_target(&client, &settings, &routes, &rules)
+                                .await;
+                            return Ok(());
+                        }
+                        tracing::warn!("直启 TUN 未检测到 wl-tun0 网卡，停止并回退尝试守护进程/系统代理");
+                        self.stop_mihomo_process_only().await;
                     }
                     Err(err) => {
                         tracing::warn!("特权直启 TUN 失败，尝试守护进程或系统代理模式: {err}");
@@ -650,7 +702,16 @@ impl AppState {
         let mut last_probe_err: Option<String> = None;
         for _ in 0..16 {
             match client.get_connections().await {
-                Ok(_) => return Ok(client),
+                Ok(_) => {
+                    if !self.wait_for_linux_tun_iface().await {
+                        let _ = self.daemon.core_stop(true).await;
+                        return Err(
+                            "wl-daemon 已启动但 Linux TUN 网卡 wl-tun0 未建立，请检查 /var/lib/wayline/mihomo.log"
+                                .to_string(),
+                        );
+                    }
+                    return Ok(client);
+                }
                 Err(err) => {
                     last_probe_err = Some(err.to_string());
                 }

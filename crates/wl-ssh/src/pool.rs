@@ -111,7 +111,7 @@ impl client::Handler for TofuClientHandler {
 /// Async `russh` connection pool keyed by `server_id`.
 #[derive(Clone, Default)]
 pub struct SshPool {
-    handles: Arc<RwLock<HashMap<String, Arc<Mutex<Handle<TofuClientHandler>>>>>>,
+    handles: Arc<RwLock<HashMap<String, Arc<Handle<TofuClientHandler>>>>>,
 }
 
 impl SshPool {
@@ -210,10 +210,9 @@ impl SshPool {
         db: &Database,
         secrets: &SecretStore,
         server_id: &str,
-    ) -> AppResult<Arc<Mutex<Handle<TofuClientHandler>>>> {
+    ) -> AppResult<Arc<Handle<TofuClientHandler>>> {
         if let Some(existing) = self.handles.read().await.get(server_id).cloned() {
-            let is_closed = existing.lock().await.is_closed();
-            if !is_closed {
+            if !existing.is_closed() {
                 return Ok(existing);
             }
             self.handles.write().await.remove(server_id);
@@ -268,7 +267,7 @@ impl SshPool {
         self.authenticate(&mut handle, secrets, &meta.username, &meta.auth_method)
             .await?;
 
-        let shared = Arc::new(Mutex::new(handle));
+        let shared = Arc::new(handle);
         self.handles
             .write()
             .await
@@ -438,11 +437,11 @@ impl SshPool {
                     message: "execution aborted via CancellationToken".to_string(),
                 });
             }
-            res = async {
-                let guard = handle.lock().await;
-                guard.channel_open_session().await
-            } => {
-                res.map_err(|e| AppError::SshError {
+            res = tokio::time::timeout(Duration::from_secs(10), handle.channel_open_session()) => {
+                res.map_err(|_| AppError::SshError {
+                    message: "timed out opening SSH exec channel".to_string(),
+                })?
+                .map_err(|e| AppError::SshError {
                     message: format!("failed to open SSH exec channel: {e}"),
                 })?
             }
@@ -457,8 +456,11 @@ impl SshPool {
                     message: "execution aborted via CancellationToken".to_string(),
                 });
             }
-            res = channel.exec(true, command) => {
-                res.map_err(|e| AppError::SshError {
+            res = tokio::time::timeout(Duration::from_secs(10), channel.exec(true, command)) => {
+                res.map_err(|_| AppError::SshError {
+                    message: "timed out starting SSH command".to_string(),
+                })?
+                .map_err(|e| AppError::SshError {
                     message: format!("failed to execute SSH command: {e}"),
                 })?;
             }
@@ -520,8 +522,7 @@ impl SshPool {
     /// Disconnect and evict a pooled SSH handle (e.g. when removing a server).
     pub async fn disconnect_server(&self, server_id: &str) {
         if let Some(handle) = self.handles.write().await.remove(server_id) {
-            let guard = handle.lock().await;
-            let _ = guard
+            let _ = handle
                 .disconnect(russh::Disconnect::ByApplication, "server removed", "en")
                 .await;
         }

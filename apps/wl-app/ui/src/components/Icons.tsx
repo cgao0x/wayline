@@ -38,15 +38,17 @@ export function SignalBars({
   timedOut?: boolean;
 }) {
   const bars =
-    latency === null ? 0 : latency < 65 ? 4 : latency < 120 ? 3 : latency < 180 ? 2 : 1;
+    latency === null ? 0 : latency < 250 ? 4 : latency < 350 ? 3 : latency < 500 ? 2 : 1;
   const activeColor =
     latency === null
       ? 'var(--ink-muted)'
-      : latency < 80
+      : latency < 250
         ? 'var(--ok)'
-        : latency < 150
-          ? 'var(--warn)'
-          : 'var(--err)';
+        : latency < 350
+          ? 'var(--info)'
+          : latency < 500
+            ? 'var(--warn)'
+            : 'var(--err)';
   const inactiveColor =
     latency === null && timedOut
       ? 'rgba(220, 38, 38, 0.25)'

@@ -5,7 +5,7 @@ import { Copy, TerminalSquare } from 'lucide-react';
 import { bridge, encodeBase64Utf8, SHELL_SNIPPETS } from '@/api/bridge';
 import { useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/i18n';
-import type { ServerOverview, SshAuthMethod } from '@/types/ipc';
+import { AppErrorException, formatAppError, type ServerOverview, type SshAuthMethod } from '@/types/ipc';
 
 type ServerWithOptionalAuth = ServerOverview & {
   auth_method?: SshAuthMethod | string | null;
@@ -69,7 +69,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
   server,
   visible = true,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const theme = useAppStore((s) => s.theme);
   const pushToast = useAppStore((s) => s.pushToast);
   const setActivePtySessionId = useAppStore((s) => s.setActivePtySessionId);
@@ -83,48 +83,102 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
   const fitRef = useRef<FitAddon | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const sentinelTailRef = useRef<string>('');
+  const mountedRef = useRef(true);
+  const openAttemptRef = useRef(0);
 
   const [connected, setConnected] = useState(false);
-  const [reconnectSeq, setReconnectSeq] = useState(0);
+  const [connecting, setConnecting] = useState(false);
 
-  const openSession = useCallback(async () => {
-    const term = termRef.current;
-    const fitAddon = fitRef.current;
-    if (!term || !fitAddon) return;
+  const openSession = useCallback(
+    async (isReconnect = false) => {
+      const term = termRef.current;
+      const fitAddon = fitRef.current;
+      if (!term || !fitAddon) return;
 
-    if (sessionIdRef.current) {
-      const oldId = sessionIdRef.current;
-      sessionIdRef.current = null;
-      await bridge.ssh_pty_close(oldId).catch(() => undefined);
-    }
+      const attemptId = ++openAttemptRef.current;
+      setConnecting(true);
 
-    fitAddon.fit();
-    const cols = Math.max(40, term.cols || 80);
-    const rows = Math.max(10, term.rows || 18);
-    sentinelTailRef.current = '';
-    const decoder = new TextDecoder();
+      if (sessionIdRef.current) {
+        const oldId = sessionIdRef.current;
+        sessionIdRef.current = null;
+        await bridge.ssh_pty_close(oldId).catch(() => undefined);
+      }
 
-    try {
-      const sid = await bridge.ssh_pty_open(server.id, cols, rows, (bytes) => {
-        const textChunk = decoder.decode(bytes, { stream: true });
-        const combined = sentinelTailRef.current + textChunk;
-        sentinelTailRef.current = combined.slice(-64);
-        if (combined.includes(SSH_CLOSED_SENTINEL)) {
-          sessionIdRef.current = null;
-          setActivePtySessionId(null);
-          setConnected(false);
+      if (isReconnect) {
+        term.write(
+          `\r\n\x1b[90m正在连接 ${server.username}@${server.host}:${server.port}…\x1b[0m\r\n`
+        );
+      }
+
+      let closedDuringOpen = false;
+      try {
+        try {
+          fitAddon.fit();
+        } catch {
+          // ignore fit errors if container is hidden or animating
         }
-        term.write(bytes);
-      });
-      sessionIdRef.current = sid;
-      setActivePtySessionId(sid);
-      setConnected(true);
-      term.focus();
-    } catch (err) {
-      setConnected(false);
-      pushToast(err instanceof Error ? err.message : '打开 SSH PTY 失败', 'err');
-    }
-  }, [server.id, pushToast, setActivePtySessionId]);
+        const cols = Math.max(40, term.cols || 80);
+        const rows = Math.max(10, term.rows || 18);
+        sentinelTailRef.current = '';
+        const decoder = new TextDecoder();
+
+        const sid = await bridge.ssh_pty_open(
+          server.id,
+          cols,
+          rows,
+          (bytes) => {
+            if (!mountedRef.current || openAttemptRef.current !== attemptId) {
+              return;
+            }
+            const textChunk = decoder.decode(bytes, { stream: true });
+            const combined = sentinelTailRef.current + textChunk;
+            sentinelTailRef.current = combined.slice(-64);
+            if (combined.includes(SSH_CLOSED_SENTINEL)) {
+              closedDuringOpen = true;
+              if (sessionIdRef.current) {
+                sessionIdRef.current = null;
+                setActivePtySessionId(null);
+              }
+              setConnected(false);
+            }
+            term.write(bytes);
+          },
+          isReconnect
+        );
+
+        if (!mountedRef.current || openAttemptRef.current !== attemptId || closedDuringOpen) {
+          void bridge.ssh_pty_close(sid).catch(() => undefined);
+          if (mountedRef.current && openAttemptRef.current === attemptId && closedDuringOpen) {
+            setConnected(false);
+          }
+          return;
+        }
+
+        sessionIdRef.current = sid;
+        setActivePtySessionId(sid);
+        setConnected(true);
+        term.focus();
+      } catch (err) {
+        if (!mountedRef.current || openAttemptRef.current !== attemptId) {
+          return;
+        }
+        const msg =
+          err instanceof AppErrorException
+            ? formatAppError(err.appError)
+            : err instanceof Error
+              ? err.message
+              : String(err) || '打开 SSH PTY 失败';
+        setConnected(false);
+        term.write(`\r\n\x1b[31m连接失败: ${msg}\x1b[0m\r\n`);
+        pushToast(msg, 'err');
+      } finally {
+        if (mountedRef.current && openAttemptRef.current === attemptId) {
+          setConnecting(false);
+        }
+      }
+    },
+    [server.id, server.username, server.host, server.port, pushToast, setActivePtySessionId]
+  );
 
   useEffect(() => {
     if (!visible) return;
@@ -189,9 +243,12 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
     });
     ro.observe(el);
 
-    void openSession();
+    mountedRef.current = true;
+    void openSession(false);
 
     return () => {
+      mountedRef.current = false;
+      openAttemptRef.current += 1;
       ro.disconnect();
       dataSub.dispose();
       const sid = sessionIdRef.current;
@@ -204,7 +261,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [server.id, reconnectSeq, openSession, setActivePtySessionId]);
+  }, [server.id, openSession, setActivePtySessionId]);
 
   useEffect(() => {
     const term = termRef.current;
@@ -230,6 +287,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
   };
 
   const handleToggleConnection = async () => {
+    if (connecting) return;
     if (connected && sessionIdRef.current) {
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;
@@ -239,9 +297,7 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
       termRef.current?.write('\r\n\x1b[90mSSH session disconnected by user.\x1b[0m\r\n');
       pushToast(`已断开 ${server.name} SSH 会话`, 'info');
     } else {
-      termRef.current?.reset();
-      setReconnectSeq((n) => n + 1);
-      pushToast(`正在重新连接 ${server.name}…`, 'ok');
+      await openSession(true);
     }
   };
 
@@ -319,9 +375,16 @@ export const SshTerminal: React.FC<SshTerminalProps> = ({
           <button
             className="term-btn"
             type="button"
+            disabled={connecting}
             onClick={() => void handleToggleConnection()}
           >
-            {connected ? t('terminal.btnDisconnect') : t('terminal.btnReconnect')}
+            {connecting
+              ? locale === 'en_us'
+                ? 'Connecting…'
+                : '连接中…'
+              : connected
+                ? t('terminal.btnDisconnect')
+                : t('terminal.btnReconnect')}
           </button>
         </div>
       </div>

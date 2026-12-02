@@ -74,6 +74,8 @@ pub async fn sys_update_settings(
         let status = state.probe_tun_privilege_status().await;
         if !status.ready {
             patch.tun_mode = Some(false);
+        } else {
+            state.ensure_no_external_tun_conflict()?;
         }
     }
 

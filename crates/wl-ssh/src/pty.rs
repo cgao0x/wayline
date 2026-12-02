@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::ChannelMsg;
@@ -149,17 +150,34 @@ impl PtySessionManager {
         server_id: &str,
         cols: u16,
         rows: u16,
+        force_reconnect: bool,
         mut on_bytes: F,
     ) -> AppResult<String>
     where
         F: FnMut(Vec<u8>) + Send + 'static,
     {
-        let mut channel = match Self::open_pty_channel(pool, db, secrets, server_id, cols, rows).await {
-            Ok(ch) => ch,
-            Err(_) => {
-                // Cached handle may have gone stale; evict and retry once.
+        if force_reconnect {
+            pool.evict_handle(server_id).await;
+        }
+
+        let mut channel = match tokio::time::timeout(
+            Duration::from_secs(8),
+            Self::open_pty_channel(pool, db, secrets, server_id, cols, rows),
+        )
+        .await
+        {
+            Ok(Ok(ch)) => ch,
+            Ok(Err(_)) | Err(_) => {
+                // Cached handle may have gone stale or half-open; evict and reconnect once.
                 pool.evict_handle(server_id).await;
-                Self::open_pty_channel(pool, db, secrets, server_id, cols, rows).await?
+                tokio::time::timeout(
+                    Duration::from_secs(12),
+                    Self::open_pty_channel(pool, db, secrets, server_id, cols, rows),
+                )
+                .await
+                .map_err(|_| AppError::SshError {
+                    message: "打开 SSH 终端会话超时，请检查网络或主机连通性".to_string(),
+                })??
             }
         };
 
@@ -169,9 +187,17 @@ impl PtySessionManager {
         let ring_clone = Arc::clone(&ring_buf);
         let sessions_map = Arc::clone(&self.sessions);
         let sid_clone = session_id.clone();
+        let pool_clone = pool.clone();
+        let server_id_clone = server_id.to_string();
+
+        self.sessions.write().await.insert(
+            session_id.clone(),
+            PtySessionHandle { ctrl_tx, ring_buf },
+        );
 
         tokio::spawn(async move {
             let mut closed_by_client = false;
+            let mut transport_closed = false;
             let mut last_exit_status: Option<u32> = None;
             loop {
                 tokio::select! {
@@ -188,7 +214,11 @@ impl PtySessionManager {
                             Some(ChannelMsg::ExitStatus { exit_status }) => {
                                 last_exit_status = Some(exit_status);
                             }
-                            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+                            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => break,
+                            None => {
+                                transport_closed = true;
+                                break;
+                            }
                             _ => {}
                         }
                     }
@@ -215,15 +245,13 @@ impl PtySessionManager {
                 }
             }
             sessions_map.write().await.remove(&sid_clone);
+            if transport_closed && !closed_by_client {
+                pool_clone.evict_handle(&server_id_clone).await;
+            }
             if !closed_by_client {
                 on_bytes(format_pty_closed_notice(last_exit_status));
             }
         });
-
-        self.sessions.write().await.insert(
-            session_id.clone(),
-            PtySessionHandle { ctrl_tx, ring_buf },
-        );
 
         Ok(session_id)
     }
@@ -300,15 +328,12 @@ impl PtySessionManager {
         rows: u16,
     ) -> AppResult<russh::Channel<russh::client::Msg>> {
         let handle = pool.get_or_connect(db, secrets, server_id).await?;
-        let channel = {
-            let guard = handle.lock().await;
-            guard
-                .channel_open_session()
-                .await
-                .map_err(|e| AppError::SshError {
-                    message: format!("failed to open PTY session channel: {e}"),
-                })?
-        };
+        let channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| AppError::SshError {
+                message: format!("failed to open PTY session channel: {e}"),
+            })?;
 
         channel
             .request_pty(

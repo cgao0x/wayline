@@ -46,6 +46,9 @@
   --ok: #16A34A;
   --ok-text: #15803D;
   --ok-soft: rgba(22, 163, 74, 0.10);
+  --info: #2563EB;
+  --info-text: #1D4ED8;
+  --info-soft: rgba(37, 99, 235, 0.10);
   --warn: #B45309;
   --warn-text: #92400E;
   --warn-soft: rgba(180, 83, 9, 0.10);
@@ -149,6 +152,9 @@
   --ok: #4CC38A;
   --ok-text: #4CC38A;
   --ok-soft: rgba(76, 195, 138, 0.12);
+  --info: #3B82F6;
+  --info-text: #60A5FA;
+  --info-soft: rgba(59, 130, 246, 0.12);
   --warn: #E5A93B;
   --warn-text: #E5A93B;
   --warn-soft: rgba(229, 169, 59, 0.12);

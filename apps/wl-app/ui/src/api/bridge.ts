@@ -2388,14 +2388,21 @@ export async function ssh_pty_open(
   serverId: string,
   cols: number,
   rows: number,
-  onBytes: IpcChannelCallback<Uint8Array>
+  onBytes: IpcChannelCallback<Uint8Array>,
+  forceReconnect = false
 ): Promise<string> {
   if (isTauriRuntime()) {
     const ch = new Channel<Uint8Array | number[]>();
     ch.onmessage = (payload) => {
       onBytes(payload instanceof Uint8Array ? payload : new Uint8Array(payload));
     };
-    return invokeTauri<string>('ssh_pty_open', { serverId, cols, rows, onBytes: ch });
+    return invokeTauri<string>('ssh_pty_open', {
+      serverId,
+      cols,
+      rows,
+      forceReconnect,
+      onBytes: ch,
+    });
   }
 
   const srv = sim.servers.find((s) => s.id === serverId);

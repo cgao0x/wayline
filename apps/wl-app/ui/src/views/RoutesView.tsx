@@ -330,11 +330,13 @@ export const RoutesView: React.FC = () => {
                   ? isTimeout
                     ? 'dot-err'
                     : 'dot-muted'
-                  : lat < 80
+                  : lat < 250
                     ? 'dot-ok'
-                    : lat < 150
-                      ? 'dot-warn'
-                      : 'dot-err';
+                    : lat < 350
+                      ? 'dot-info'
+                      : lat < 500
+                        ? 'dot-warn'
+                        : 'dot-err';
 
               return (
                 <div
